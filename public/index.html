@@ -97,6 +97,7 @@
           <button type="button" class="rail-btn active" data-panel="chats" title="Sohbetler">💬</button>
           <button type="button" class="rail-btn" id="rail-new-chat" title="Yeni Sohbet">＋</button>
           <button type="button" class="rail-btn" id="rail-admin" title="Aile Yönetimi" hidden>🛡</button>
+          <button type="button" class="rail-btn" id="rail-lock" title="Kilitle" aria-label="Kilitle" hidden>🔒</button>
           <div class="rail-spacer"></div>
           <button type="button" class="rail-btn install-btn" id="rail-install" title="Uygulamayı Yükle" hidden>⬇</button>
           <button type="button" class="rail-btn" id="rail-settings" title="Ayarlar" aria-label="Ayarlar">⚙️</button>
@@ -116,6 +117,7 @@
             <div class="head-actions">
               <button type="button" class="icon-btn sidebar-admin" id="sidebar-admin" title="Aile Yönetimi" hidden>🛡 Yönetim</button>
               <button type="button" class="icon-btn" id="sidebar-settings" title="Ayarlar" aria-label="Ayarlar">⚙️ Ayarlar</button>
+              <button type="button" class="icon-btn" id="sidebar-lock" title="Kilitle" aria-label="Kilitle" hidden>🔒 Kilitle</button>
               <button type="button" class="icon-btn sidebar-mobile-only" id="sidebar-theme" title="Tema" aria-label="Tema">◐</button>
               <button type="button" class="icon-btn sidebar-mobile-only" id="sidebar-logout" title="Çıkış Yap" aria-label="Çıkış Yap">Çıkış</button>
               <button type="button" class="icon-btn install-btn" id="sidebar-install" hidden>Yükle</button>
@@ -151,9 +153,14 @@
               <button type="button" class="icon-btn call-action" id="voice-call-btn" title="Sesli arama" hidden>📞</button>
               <button type="button" class="icon-btn call-action" id="video-call-btn" title="Görüntülü arama" hidden>📹</button>
               <button type="button" class="icon-btn call-action" id="pstn-call-btn" title="Normal Hattan Ara" aria-label="Normal Hattan Ara" hidden>☎</button>
+              <button type="button" class="icon-btn" id="chat-lock-btn" title="Sohbeti Kilitle" aria-label="Sohbeti Kilitle"><span class="desktop-label">Kilitle</span><span class="mobile-label">🔒</span></button>
               <button type="button" class="icon-btn" id="chat-search-btn" title="Sohbette ara" aria-label="Sohbette ara"><span class="desktop-label">Ara</span><span class="mobile-label">⌕</span></button>
               <button type="button" class="icon-btn" id="chat-info-btn" title="Bilgi" aria-label="Bilgi"><span class="desktop-label">Bilgi</span><span class="mobile-label">ℹ</span></button>
             </header>
+            <div id="chat-trust-bar" class="chat-trust-bar">
+              <span id="chat-disappear-badge" class="status-pill" hidden></span>
+              <span class="trust-badge">🛡️ Mesajlar sunucuda AES-256 ile şifreli saklanır</span>
+            </div>
             <div class="inline-search" id="message-search-wrap" hidden>
               <input id="message-search" type="search" placeholder="Bu sohbette ara" />
             </div>
@@ -193,6 +200,30 @@
           </div>
         </main>
       </section>
+    </div>
+
+    <div id="lock-overlay" class="lock-overlay" hidden>
+      <div class="lock-card">
+        <p class="eyebrow">Sohbet</p>
+        <h2 id="lock-title">Sohbet Kilitli</h2>
+        <p id="lock-copy" class="hero-copy">Devam etmek için 4 haneli PIN kodunuzu girin.</p>
+        <div id="lock-dots" class="lock-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <p id="lock-error" class="form-error" hidden></p>
+        <div id="lock-keypad" class="lock-keypad">
+          <button type="button" data-pin="1">1</button>
+          <button type="button" data-pin="2">2</button>
+          <button type="button" data-pin="3">3</button>
+          <button type="button" data-pin="4">4</button>
+          <button type="button" data-pin="5">5</button>
+          <button type="button" data-pin="6">6</button>
+          <button type="button" data-pin="7">7</button>
+          <button type="button" data-pin="8">8</button>
+          <button type="button" data-pin="9">9</button>
+          <button type="button" data-pin="cancel" id="lock-cancel" hidden>Vazgeç</button>
+          <button type="button" data-pin="0">0</button>
+          <button type="button" data-pin="back" aria-label="Sil">⌫</button>
+        </div>
+      </div>
     </div>
 
     <div id="modal-root"></div>

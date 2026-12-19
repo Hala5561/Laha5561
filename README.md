@@ -84,6 +84,10 @@ Davet kodları, üyeler, sohbetler ve mesajlar `data/sohbet.db` dosyasında tutu
 - Sohbet, kişi ve mesaj arama
 - Açık / koyu tema, renk temaları ve sohbet duvar kâğıtları
 - Ayarlar paneli: görünüm, bildirim, ses, titreşim, çeviri, telefon numarası ve hesap
+- 4 haneli PIN ile uygulama kilidi ve sohbet kilidi
+- Kaybolan mesajlar: Kapalı, 24 saat veya 7 gün
+- Mesajlar sunucuda AES-256-GCM ile şifreli saklanır
+- Sohbet yedeği indirme ve yönetici için aile yedeğini geri yükleme
 - Kendi hareketli çıkartmanı fotoğraf veya emoji ile oluşturma
 - Mobilde liste ile sohbet arasında geçiş
 - Arayüz tamamen Türkçedir
@@ -111,6 +115,8 @@ Not: SQLite dosyası (`data/sohbet.db`) ve yüklenen dosyalar (`uploads/`) varsa
 
 İsteğe bağlı Web Push ayarları: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Bunlar yoksa sunucu ilk açılışta anahtar üretir ve SQLite içinde saklar; ekstra kurulum gerekmez.
 
+İsteğe bağlı mesaj şifreleme anahtarı: `CHAT_ENCRYPTION_KEY`. Yoksa sunucu ilk açılışta bir anahtar üretir ve SQLite içindeki `app_settings` tablosunda saklar.
+
 ## Duman testi
 
 Sunucu çalışırken:
@@ -119,4 +125,4 @@ Sunucu çalışırken:
 npm run smoke
 ```
 
-Bu komut girişi, davet kodunu, sohbet oluşturmayı, mesajı, fotoğraf/video/ses yüklemeyi, HTTP Range oynatmayı, sticker kaydını, özel hareketli çıkartma oluşturma/listeleme/silme ve sohbette göndermeyi, yazıyor/kayıt olaylarını, arama sinyalini, çevrimdışı bekleyen aramayı, geç bağlanan alıcının aramayı yanıtlamasını, cevapsız arama kaydını, profil telefonunu, PWA dosyalarını, Web Push anahtarını ve aboneliğini, çevrimdışı kuyruk yinelemesini, service worker önbellek listesini, masaüstü/mobil Ayarlar, telefon ve Çıkartma Yap arayüzünü, çeviri doğrulamasını ve yetkisiz kaydı kontrol eder.
+Bu komut girişi, davet kodunu, sohbet oluşturmayı, mesajı, fotoğraf/video/ses yüklemeyi, HTTP Range oynatmayı, sticker kaydını, özel hareketli çıkartma oluşturma/listeleme/silme ve sohbette göndermeyi, yazıyor/kayıt olaylarını, arama sinyalini, çevrimdışı bekleyen aramayı, geç bağlanan alıcının aramayı yanıtlamasını, cevapsız arama kaydını, profil telefonunu, PWA dosyalarını, Web Push anahtarını ve aboneliğini, çevrimdışı kuyruk yinelemesini, AES-256-GCM saklamayı, kaybolan mesajları, yedek alma/geri yüklemeyi, service worker önbellek listesini, masaüstü/mobil Ayarlar, Güvenlik, PIN kilidi, telefon ve Çıkartma Yap arayüzünü, çeviri doğrulamasını ve yetkisiz kaydı kontrol eder.

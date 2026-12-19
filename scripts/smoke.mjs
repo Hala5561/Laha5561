@@ -1,9 +1,14 @@
 import { spawnSync } from "child_process";
 import { mkdtempSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
+import { fileURLToPath } from "url";
 import { io } from "socket.io-client";
 import puppeteer from "puppeteer-core";
+import Database from "better-sqlite3";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const DB_PATH = join(ROOT, "data", "sohbet.db");
 
 const BASE = process.env.BASE_URL || "http://127.0.0.1:3000";
 
@@ -658,6 +663,107 @@ async function main() {
     assert(String(translated.data.error || "").length > 0, "Çeviri hata mesajı yok");
   }
 
+  const secretBody = `gizli-metin-${Date.now()}-şifre`;
+  const secretSent = await req(`/api/chats/${direct.data.chat.id}/messages`, {
+    method: "POST",
+    token: admin.token,
+    body: { body: secretBody },
+  });
+  assert(secretSent.res.status === 201, `Şifreleme testi mesajı gönderilemedi: ${secretSent.data.error}`);
+  assert(secretSent.data.message.body === secretBody, "API düz metin mesajı döndürmedi");
+  const inboxSecret = await req(`/api/chats/${direct.data.chat.id}/messages`, { token: registered.data.token });
+  assert(inboxSecret.data.messages.some((msg) => msg.body === secretBody), "Alıcı çözülmüş mesajı göremedi");
+  const sqlite = new Database(DB_PATH, { readonly: true, fileMustExist: true });
+  const rawSecret = sqlite.prepare("SELECT body FROM messages WHERE id = ?").get(secretSent.data.message.id);
+  sqlite.close();
+  assert(rawSecret?.body, "SQLite mesaj satırı yok");
+  assert(!String(rawSecret.body).includes(secretBody), "SQLite satırında düz metin duruyor");
+  assert(String(rawSecret.body).startsWith("enc:v1:"), "SQLite satırı AES-GCM zarfı değil");
+
+  const searchSecret = await req(`/api/chats/${direct.data.chat.id}/messages?q=${encodeURIComponent("gizli-metin")}`, {
+    token: admin.token,
+  });
+  assert(searchSecret.data.messages.some((msg) => msg.body === secretBody), "Şifreli mesaj aramada bulunamadı");
+
+  const disappearOn = await req(`/api/chats/${direct.data.chat.id}/disappearing`, {
+    method: "PATCH",
+    token: admin.token,
+    body: { seconds: 86400 },
+  });
+  assert(disappearOn.res.ok, `Kaybolan mesajlar açılamadı: ${disappearOn.data.error}`);
+  assert(disappearOn.data.chat.disappearingSeconds === 86400, "Kaybolan mesaj süresi kaydedilmedi");
+  const timedBody = `kaybolan-${Date.now()}`;
+  const timed = await req(`/api/chats/${direct.data.chat.id}/messages`, {
+    method: "POST",
+    token: admin.token,
+    body: { body: timedBody },
+  });
+  assert(timed.res.status === 201, `Kaybolan mesaj gönderilemedi: ${timed.data.error}`);
+  assert(timed.data.message.expiresAt > Date.now(), "expires_at yazılmadı");
+  const sqliteWrite = new Database(DB_PATH);
+  sqliteWrite.prepare("UPDATE messages SET expires_at = ? WHERE id = ?").run(Date.now() - 1500, timed.data.message.id);
+  sqliteWrite.close();
+  const afterExpire = await req(`/api/chats/${direct.data.chat.id}/messages`, { token: registered.data.token });
+  assert(!afterExpire.data.messages.some((msg) => msg.id === timed.data.message.id), "Süresi dolan mesaj sorguda duruyor");
+  const cleanupDeadline = Date.now() + 8000;
+  let cleaned = false;
+  while (Date.now() < cleanupDeadline) {
+    const checker = new Database(DB_PATH, { readonly: true, fileMustExist: true });
+    const leftover = checker.prepare("SELECT id FROM messages WHERE id = ?").get(timed.data.message.id);
+    checker.close();
+    if (!leftover) {
+      cleaned = true;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  assert(cleaned, "Süresi dolan mesaj temizlenmedi");
+  const disappearOff = await req(`/api/chats/${direct.data.chat.id}/disappearing`, {
+    method: "PATCH",
+    token: admin.token,
+    body: { seconds: 0 },
+  });
+  assert(disappearOff.res.ok && disappearOff.data.chat.disappearingSeconds === 0, "Kaybolan mesajlar kapatılamadı");
+  const badDisappear = await req(`/api/chats/${direct.data.chat.id}/disappearing`, {
+    method: "PATCH",
+    token: admin.token,
+    body: { seconds: 123 },
+  });
+  assert(badDisappear.res.status === 400, "Geçersiz kaybolan mesaj süresi reddedilmeli");
+
+  const userBackup = await req("/api/backup/export", { token: registered.data.token });
+  assert(userBackup.res.ok, `Kullanıcı yedeği alınamadı: ${userBackup.data.error}`);
+  assert(userBackup.data.scope === "user", "Kullanıcı yedeği kapsamı hatalı");
+  assert(Array.isArray(userBackup.data.messages) && userBackup.data.messages.some((msg) => msg.body === secretBody), "Kullanıcı yedeğinde çözülmüş mesaj yok");
+  assert(!JSON.stringify(userBackup.data).includes("password_hash"), "Kullanıcı yedeğinde şifre özeti olmamalı");
+
+  const memberFamily = await req("/api/backup/export?scope=family", { token: member.token });
+  assert(memberFamily.res.status === 403, "Üye aile yedeği indirememeli");
+  const familyBackup = await req("/api/backup/export?scope=family", { token: admin.token });
+  assert(familyBackup.res.ok, `Aile yedeği alınamadı: ${familyBackup.data.error}`);
+  assert(familyBackup.data.scope === "family", "Aile yedeği kapsamı hatalı");
+  assert(Array.isArray(familyBackup.data.users) && familyBackup.data.users.some((user) => user.handle === "ayse" && user.password_hash), "Aile yedeğinde hesaplar yok");
+  assert(Array.isArray(familyBackup.data.inviteCodes) && familyBackup.data.inviteCodes.length > 0, "Aile yedeğinde davet kodları yok");
+  assert(Array.isArray(familyBackup.data.customStickers), "Aile yedeğinde çıkartmalar yok");
+  assert(familyBackup.data.messages.some((msg) => msg.body === secretBody), "Aile yedeğinde çözülmüş mesaj yok");
+
+  const memberImport = await req("/api/backup/import", {
+    method: "POST",
+    token: member.token,
+    body: familyBackup.data,
+  });
+  assert(memberImport.res.status === 403, "Üye yedek geri yükleyememeli");
+  const restored = await req("/api/backup/import", {
+    method: "POST",
+    token: admin.token,
+    body: familyBackup.data,
+  });
+  assert(restored.res.ok && restored.data.ok, `Yedek geri yüklenemedi: ${restored.data.error}`);
+  const afterRestore = await req(`/api/chats/${direct.data.chat.id}/messages`, { token: admin.token });
+  assert(afterRestore.data.messages.some((msg) => msg.body === secretBody), "Geri yükleme sonrası mesaj okunamadı");
+  const relogin = await login("ayse");
+  assert(relogin.user.isAdmin, "Geri yükleme sonrası yönetici girişi bozuldu");
+
   const chromePath = process.env.CHROME_PATH || "/usr/local/bin/google-chrome";
   const browser = await puppeteer.launch({
     executablePath: chromePath,
@@ -704,9 +810,17 @@ async function main() {
       await page.click(settingsSel);
       await page.waitForSelector(".settings-modal", { timeout: 5000 });
       const settingsText = await page.$eval(".settings-modal", (el) => el.textContent);
-      for (const needle of ["Görünüm ve Temalar", "Bildirimler ve Titreşim", "Sesli Okuma ve Çeviri", "Hesap ve Uygulama", "Telefon Numarası", "Klasik Yeşil", "Okyanus Mavisi", "Koyu Gece (AMOLED)", "Sohbet Arka Planı"]) {
+      for (const needle of ["Görünüm ve Temalar", "Bildirimler ve Titreşim", "Sesli Okuma ve Çeviri", "Güvenlik ve Yedekleme", "Hesap ve Uygulama", "Telefon Numarası", "Klasik Yeşil", "Okyanus Mavisi", "Koyu Gece (AMOLED)", "Sohbet Arka Planı", "Sohbet Yedeği İndir", "Mesajlar sunucuda AES-256 ile şifreli saklanır"]) {
         assert(settingsText.includes(needle), `${viewport.name} ayarlarda eksik: ${needle}`);
       }
+      await page.$eval("#pin-new", (el) => { el.value = "2468"; });
+      await page.$eval("#pin-confirm", (el) => { el.value = "2468"; });
+      await page.click("#pin-save");
+      await page.waitForFunction(() => Boolean(localStorage.getItem("sohbet_pin_hash")), { timeout: 5000 });
+      const pinHash = await page.evaluate(() => localStorage.getItem("sohbet_pin_hash"));
+      const pinSalt = await page.evaluate(() => localStorage.getItem("sohbet_pin_salt"));
+      assert(pinHash && pinSalt && pinHash !== "2468" && !pinHash.includes("2468"), `${viewport.name} PIN düz metin saklandı`);
+      await page.waitForSelector("#settings-security", { timeout: 5000 });
       const settingsPhone = await page.$("#settings-phone");
       assert(settingsPhone, `${viewport.name} ayarlarda telefon alanı yok`);
       await page.click('[data-theme-id="okyanus"]');
@@ -716,6 +830,17 @@ async function main() {
       await page.click('[data-wallpaper-id="desen"]');
       await page.waitForFunction(() => document.documentElement.dataset.wallpaper === "desen", { timeout: 4000 });
       await page.click("#modal-close");
+
+      const lockSel = viewport.width < 500 ? "#sidebar-lock" : "#rail-lock";
+      await page.waitForSelector(lockSel, { visible: true, timeout: 5000 });
+      await page.click(lockSel);
+      await page.waitForSelector("#lock-overlay:not([hidden])", { timeout: 5000 });
+      const lockTitle = await page.$eval("#lock-title", (el) => el.textContent);
+      assert(lockTitle.includes("Sohbet Kilitli"), `${viewport.name} kilit ekranı başlığı yok`);
+      for (const digit of ["2", "4", "6", "8"]) {
+        await page.click(`#lock-keypad [data-pin="${digit}"]`);
+      }
+      await page.waitForSelector("#lock-overlay[hidden]", { timeout: 5000 });
 
       const bannerText = await page.$eval("#offline-banner", (el) => el.textContent);
       assert(bannerText.includes("İnternet bağlantısı yok"), `${viewport.name} çevrimdışı bandı metni yok`);
@@ -735,6 +860,36 @@ async function main() {
         return true;
       });
       assert(openedMehmet, `${viewport.name} Mehmet sohbeti yok`);
+      await page.waitForSelector("#voice-call-btn", { visible: true, timeout: 5000 });
+      const trustText = await page.$eval("#chat-trust-bar", (el) => el.textContent);
+      assert(trustText.includes("Mesajlar sunucuda AES-256 ile şifreli saklanır"), `${viewport.name} sohbet güven rozeti yok`);
+      await page.click("#chat-lock-btn");
+      await page.waitForSelector("#lock-overlay:not([hidden])", { timeout: 5000 });
+      for (const digit of ["2", "4", "6", "8"]) {
+        await page.click(`#lock-keypad [data-pin="${digit}"]`);
+      }
+      await page.waitForSelector("#lock-overlay[hidden]", { timeout: 5000 });
+      if (viewport.width < 500) {
+        await page.waitForSelector("#sidebar:not([hidden]), .sidebar", { timeout: 5000 }).catch(() => {});
+      }
+      await page.waitForSelector("#chat-list .chat-item", { timeout: 8000 });
+      const lockedPreview = await page.evaluate(() => {
+        const btn = [...document.querySelectorAll("#chat-list .chat-item")].find((el) => el.textContent.includes("Mehmet"));
+        return btn ? btn.textContent : "";
+      });
+      assert(lockedPreview.includes("Kilitli sohbet"), `${viewport.name} kilitli sohbet önizlemesi gizlenmedi`);
+      const openedLocked = await page.evaluate(() => {
+        const btn = [...document.querySelectorAll("#chat-list .chat-item")].find((el) => el.textContent.includes("Mehmet"));
+        if (!btn) return false;
+        btn.click();
+        return true;
+      });
+      assert(openedLocked, `${viewport.name} kilitli Mehmet sohbeti yok`);
+      await page.waitForSelector("#lock-overlay:not([hidden])", { timeout: 5000 });
+      for (const digit of ["2", "4", "6", "8"]) {
+        await page.click(`#lock-keypad [data-pin="${digit}"]`);
+      }
+      await page.waitForSelector("#lock-overlay[hidden]", { timeout: 5000 });
       await page.waitForSelector("#voice-call-btn", { visible: true, timeout: 5000 });
       await page.waitForSelector("#pstn-call-btn:not([hidden])", { timeout: 5000 });
       const pstnTitle = await page.$eval("#pstn-call-btn", (el) => `${el.title} ${el.getAttribute("aria-label") || ""}`);
