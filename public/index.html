@@ -68,29 +68,7 @@
             <button type="submit" class="btn primary">Kayıt Ol</button>
           </form>
 
-          <aside class="demo-box">
-            <h2>Test hesapları</h2>
-            <p>Aile yöneticisi ve örnek üyeler. Şifrelerin tümü <strong>demo123</strong>.</p>
-            <div class="demo-grid">
-              <button type="button" class="demo-chip" data-demo="ayse">
-                <span>Ayşe Yılmaz</span>
-                <small>Yönetici · ayse</small>
-              </button>
-              <button type="button" class="demo-chip" data-demo="mehmet">
-                <span>Mehmet Kaya</span>
-                <small>Üye · mehmet</small>
-              </button>
-              <button type="button" class="demo-chip" data-demo="zeynep">
-                <span>Zeynep Demir</span>
-                <small>Üye · zeynep</small>
-              </button>
-              <button type="button" class="demo-chip" data-demo="05551234567">
-                <span>Can Öztürk</span>
-                <small>Üye · 05551234567</small>
-              </button>
-            </div>
-            <p class="demo-note">Yeni üye kaydı için örnek davet kodu: <code>AILE-SOHBET</code></p>
-          </aside>
+          <div id="demo-box-root"></div>
         </div>
       </section>
 
@@ -107,11 +85,17 @@
 
         <aside class="sidebar" id="sidebar">
           <header class="sidebar-head">
-            <div>
-              <p class="eyebrow">Sohbet</p>
-              <h2>Sohbetler</h2>
+            <div class="sidebar-identity">
+              <button type="button" class="rail-avatar sidebar-profile" id="sidebar-profile" title="Profil" aria-label="Profil"></button>
+              <div>
+                <p class="eyebrow">Sohbet</p>
+                <h2>Sohbetler</h2>
+              </div>
             </div>
             <div class="head-actions">
+              <button type="button" class="icon-btn sidebar-admin" id="sidebar-admin" title="Aile Yönetimi" hidden>🛡 Yönetim</button>
+              <button type="button" class="icon-btn sidebar-mobile-only" id="sidebar-theme" title="Tema" aria-label="Tema">◐</button>
+              <button type="button" class="icon-btn sidebar-mobile-only" id="sidebar-logout" title="Çıkış Yap" aria-label="Çıkış Yap">Çıkış</button>
               <button type="button" class="icon-btn" id="new-chat-btn" title="Yeni Sohbet">Yeni</button>
               <button type="button" class="icon-btn" id="new-group-btn" title="Yeni Grup">Grup</button>
             </div>

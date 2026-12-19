@@ -29,7 +29,7 @@ PORT=8080 npm start
 
 ## Test hesapları
 
-İlk açılışta örnek aile hesapları otomatik oluşur. Giriş ekranındaki kartlara tıklayarak da giriş yapabilirsiniz.
+İlk açılışta örnek aile hesapları otomatik oluşur. Demo modu açıkken giriş ekranındaki kartlara tıklayarak da giriş yapabilirsiniz.
 
 | Rol | Kullanıcı adı | Şifre |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ PORT=8080 npm start
 
 Örnek davet kodu (çok kullanımlık): `AILE-SOHBET`
 
-Bu kod giriş ekranında test notu olarak da yazar. Aileyi gerçek kullanıma alırken yönetici olarak giriş yapıp bu kodu iptal edin ve yeni kodlar üretin.
+Demo modu açıkken bu kod giriş ekranında test notu olarak da yazar. Aileyi gerçek kullanıma alırken yönetici olarak giriş yapıp bu kodu iptal edin ve yeni kodlar üretin.
 
 Örnek hesapları oluşturmamak için:
 
@@ -48,7 +48,7 @@ Bu kod giriş ekranında test notu olarak da yazar. Aileyi gerçek kullanıma al
 SEED_DEMO=0 npm start
 ```
 
-Bu durumda ilk kayıt olan kişi davet kodu olmadan **Yönetici** olur. Sonraki her kayıt davet kodu ister.
+Bu durumda örnek hesaplar oluşmaz, giriş ekranında test hesapları kutusu görünmez ve ilk kayıt olan kişi davet kodu olmadan **Yönetici** olur. Sonraki her kayıt davet kodu ister.
 
 ## Davet kodu nasıl çalışır?
 
