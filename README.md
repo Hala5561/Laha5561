@@ -76,6 +76,8 @@ Davet kodları, üyeler, sohbetler ve mesajlar `data/sohbet.db` dosyasında tutu
 - Gelen mesajı sesli dinleme
 - Anahtarsız yabancı dil çevirisi
 - Ana ekrana eklenebilir uygulama (PWA)
+- Uygulama kapalıyken Web Push bildirimleri (mesaj ve birebir arama)
+- İnternet yokken eski sohbetleri okuma ve metin/sticker için otomatik giden kutusu
 - Mesaja yanıt verme ve kendi mesajını silme
 - Sohbet, kişi ve mesaj arama
 - Açık / koyu tema
@@ -103,6 +105,8 @@ npm start
 
 Not: SQLite dosyası (`data/sohbet.db`) ve yüklenen dosyalar (`uploads/`) varsayılan diskte kalıcı olmayabilir. Kalıcı veri için Render'da persistent disk, Railway'de volume bağlayın; aksi halde yeniden dağıtımda veriler sıfırlanabilir.
 
+İsteğe bağlı Web Push ayarları: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Bunlar yoksa sunucu ilk açılışta anahtar üretir ve SQLite içinde saklar; ekstra kurulum gerekmez.
+
 ## Duman testi
 
 Sunucu çalışırken:
@@ -111,4 +115,4 @@ Sunucu çalışırken:
 npm run smoke
 ```
 
-Bu komut girişi, davet kodunu, sohbet oluşturmayı, mesajı, fotoğraf/video/ses yüklemeyi, HTTP Range oynatmayı, sticker kaydını, yazıyor/kayıt olaylarını, arama sinyalini, PWA dosyalarını, çeviri doğrulamasını ve yetkisiz kaydı kontrol eder.
+Bu komut girişi, davet kodunu, sohbet oluşturmayı, mesajı, fotoğraf/video/ses yüklemeyi, HTTP Range oynatmayı, sticker kaydını, yazıyor/kayıt olaylarını, arama sinyalini, PWA dosyalarını, Web Push anahtarını ve aboneliğini, çevrimdışı kuyruk yinelemesini, service worker önbellek listesini, masaüstü/mobil arayüzü, çeviri doğrulamasını ve yetkisiz kaydı kontrol eder.

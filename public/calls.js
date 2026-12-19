@@ -304,10 +304,6 @@
       toast("Zaten bir aramadasınız.");
       return;
     }
-    if (!chat.peer.online) {
-      toast("Kişi çevrimdışı. Arama yapılamadı.");
-      return;
-    }
     try {
       callState.kind = kind;
       callState.chatId = chat.id;

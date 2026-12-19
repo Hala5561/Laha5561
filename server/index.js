@@ -9,6 +9,7 @@ const { Server } = require("socket.io");
 const { v4: uuid } = require("uuid");
 const { db, now, ROOT, UPLOAD_DIR } = require("./db");
 const { seedIfEmpty, DEMO_INVITE_CODE } = require("./seed");
+const push = require("./push");
 const {
   COOKIE_NAME,
   hashPassword,
@@ -506,7 +507,96 @@ function publicMessage(row) {
     createdAt: row.created_at,
     receipt: row.type === "system" || row.type === "call" ? null : receiptState(row),
     stickerId: !deleted && row.type === "sticker" ? row.body : null,
+    clientId: row.client_id || null,
   };
+}
+
+function isActivelyViewing(userId) {
+  const sockets = online.get(userId);
+  if (!sockets || sockets.size === 0) return false;
+  for (const socketId of sockets) {
+    const sock = io.sockets.sockets.get(socketId);
+    if (!sock) continue;
+    if (sock.appVisible !== false) return true;
+  }
+  return false;
+}
+
+function notifyLater(task) {
+  Promise.resolve()
+    .then(task)
+    .catch((err) => console.error("Bildirim görevi başarısız:", err.message || err));
+}
+
+function notifyChatMessage(message, sender) {
+  if (!message || !sender) return;
+  if (!["text", "image", "video", "audio", "sticker", "file"].includes(message.type)) return;
+  const chat = db.prepare("SELECT * FROM chats WHERE id = ?").get(message.chatId);
+  if (!chat) return;
+  const preview = push.previewForMessage(message);
+  const title = chat.type === "group"
+    ? `${chat.name || "Grup"} · ${sender.display_name}`
+    : sender.display_name;
+  notifyLater(async () => {
+    for (const userId of memberIds(message.chatId)) {
+      if (userId === sender.id) continue;
+      if (isOnline(userId) && isActivelyViewing(userId)) continue;
+      await push.sendToUser(userId, {
+        title,
+        body: preview,
+        icon: "/icons/icon-192.png",
+        badge: "/icons/icon-192.png",
+        tag: `chat-${message.chatId}`,
+        vibrate: [80, 40, 80],
+        data: {
+          type: "message",
+          conversationId: message.chatId,
+          url: `/?chat=${encodeURIComponent(message.chatId)}`,
+        },
+      });
+    }
+  });
+}
+
+function notifyIncomingCall(call, caller) {
+  if (!call || !caller) return;
+  const label = callLabel(call.kind);
+  notifyLater(async () => {
+    if (isOnline(call.calleeId) && isActivelyViewing(call.calleeId)) return;
+    await push.sendToUser(
+      call.calleeId,
+      {
+        title: caller.display_name,
+        body: label,
+        icon: "/icons/icon-192.png",
+        badge: "/icons/icon-192.png",
+        tag: `call-${call.id}`,
+        vibrate: [400, 180, 400, 180, 400],
+        requireInteraction: true,
+        data: {
+          type: "call",
+          conversationId: call.chatId,
+          callId: call.id,
+          callKind: call.kind,
+          url: `/?chat=${encodeURIComponent(call.chatId)}&call=1`,
+        },
+      },
+      { TTL: 45, urgency: "high" }
+    );
+  });
+}
+
+function deliverRingingCall(socket, userId) {
+  const callId = userCall.get(userId);
+  if (!callId) return;
+  const call = calls.get(callId);
+  if (!call || call.closed || call.status !== "ringing" || call.calleeId !== userId) return;
+  socket.emit("call:incoming", {
+    callId: call.id,
+    chatId: call.chatId,
+    kind: call.kind,
+    from: publicUser(getUserById(call.callerId), { online: true }),
+  });
 }
 
 function chatTitle(chat, viewerId) {
@@ -970,6 +1060,28 @@ app.get("/api/me", requireAuth, (req, res) => {
   res.json({ user: publicUser(req.user, { online: true }) });
 });
 
+app.get("/api/push/public-key", requireAuth, (_req, res) => {
+  res.json({ publicKey: push.publicKey() });
+});
+
+app.post("/api/push/subscribe", requireAuth, (req, res, next) => {
+  try {
+    const row = push.saveSubscription(req.user.id, req.body?.subscription || req.body, req.headers["user-agent"]);
+    res.status(201).json({ ok: true, id: row.id });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post("/api/push/unsubscribe", requireAuth, (req, res, next) => {
+  try {
+    push.deleteSubscription(req.user.id, req.body?.endpoint || req.body?.subscription?.endpoint);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.patch("/api/me", requireAuth, (req, res, next) => {
   try {
     const displayName = req.body.displayName != null ? String(req.body.displayName).trim() : req.user.display_name;
@@ -1210,6 +1322,14 @@ app.post("/api/chats/:id/messages", requireAuth, (req, res, next) => {
       const stickerId = String(req.body.stickerId || "").trim();
       const body = String(req.body.body || "").trim();
       const replyToId = req.body.replyToId ? String(req.body.replyToId) : null;
+      const clientId = String(req.body.clientId || "").trim().slice(0, 80) || null;
+      if (clientId) {
+        const existing = db.prepare("SELECT * FROM messages WHERE sender_id = ? AND client_id = ?").get(req.user.id, clientId);
+        if (existing) {
+          res.json({ message: publicMessage(existing) });
+          return;
+        }
+      }
       if (!body && !req.file && !stickerId) throw httpError(400, "Mesaj veya dosya gerekli.");
       if (body.length > 4000) throw httpError(400, "Mesaj en fazla 4000 karakter olabilir.");
       if (stickerId && !STICKER_IDS.has(stickerId)) throw httpError(400, "Bu sticker desteklenmiyor.");
@@ -1240,8 +1360,8 @@ app.post("/api/chats/:id/messages", requireAuth, (req, res, next) => {
         `INSERT INTO messages (
            id, chat_id, sender_id, sender_name, type, body,
            attachment_path, attachment_name, attachment_mime, attachment_size,
-           reply_to_id, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           reply_to_id, created_at, client_id
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         id,
         req.params.id,
@@ -1254,7 +1374,8 @@ app.post("/api/chats/:id/messages", requireAuth, (req, res, next) => {
         req.file ? mimeForFile(req.file) : null,
         req.file ? req.file.size : null,
         replyToId,
-        createdAt
+        createdAt,
+        clientId
       );
       ensureReceiptRows(id, req.params.id, req.user.id);
       for (const userId of memberIds(req.params.id)) {
@@ -1267,6 +1388,7 @@ app.post("/api/chats/:id/messages", requireAuth, (req, res, next) => {
       const message = publicMessage(db.prepare("SELECT * FROM messages WHERE id = ?").get(id));
       emitToChat(req.params.id, "message:new", message);
       emitChatRefresh(req.params.id);
+      notifyChatMessage(message, req.user);
       res.status(201).json({ message });
     } catch (error) {
       if (req.file) fs.promises.unlink(req.file.path).catch(() => {});
@@ -1443,6 +1565,12 @@ io.on("connection", (socket) => {
   db.prepare("UPDATE users SET last_seen = ? WHERE id = ?").run(now(), userId);
   markDeliveredForUser(userId);
   broadcastPresence(userId);
+  deliverRingingCall(socket, userId);
+
+  socket.on("app:state", (payload = {}) => {
+    socket.appVisible = payload.visible !== false;
+    socket.activeChatId = payload.chatId ? String(payload.chatId) : null;
+  });
 
   socket.on("typing", (payload = {}) => {
     const chatId = String(payload.chatId || "");
@@ -1481,7 +1609,7 @@ io.on("connection", (socket) => {
       socket.emit("call:ended", { callId, status: "busy", reason: "Zaten bir aramadasınız." });
       return;
     }
-    if (!isOnline(peerId)) {
+    if (!isOnline(peerId) && !push.hasSubscriptions(peerId)) {
       socket.emit("call:ended", { callId, chatId, status: "unavailable", reason: "Kişi çevrimdışı. Arama yapılamadı." });
       return;
     }
@@ -1507,12 +1635,15 @@ io.on("connection", (socket) => {
     userCall.set(peerId, callId);
     call.timer = setTimeout(() => finishCall(call, { status: "missed" }), CALL_RING_MS);
     socket.emit("call:ringing", { callId, chatId, kind, peerId });
-    emitCall(peerId, "call:incoming", {
-      callId,
-      chatId,
-      kind,
-      from: publicUser(getUserById(userId), { online: true }),
-    });
+    if (isOnline(peerId)) {
+      emitCall(peerId, "call:incoming", {
+        callId,
+        chatId,
+        kind,
+        from: publicUser(getUserById(userId), { online: true }),
+      });
+    }
+    notifyIncomingCall(call, socket.user);
   });
 
   socket.on("call:accept", (payload = {}) => {

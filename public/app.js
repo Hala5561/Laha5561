@@ -44,6 +44,9 @@ const state = {
   sending: false,
   speakingId: null,
   deferredInstall: null,
+  offline: typeof navigator !== "undefined" ? navigator.onLine === false : false,
+  flushingOutbox: false,
+  pushReady: false,
 };
 
 const recorder = {
@@ -149,6 +152,173 @@ function receiptLabel(receipt) {
   if (receipt === "read") return "✓✓";
   if (receipt === "delivered") return "✓✓";
   return "✓";
+}
+
+function makeClientId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return `c-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function isNetworkFailure(err) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  const text = String(err?.message || err || "");
+  return err?.name === "TypeError" || /failed to fetch|networkerror|load failed|offline|internet/i.test(text);
+}
+
+const OfflineStore = (() => {
+  const DB_NAME = "sohbet-offline";
+  const DB_VERSION = 1;
+  let dbPromise = null;
+
+  function openDb() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise((resolve, reject) => {
+      if (!window.indexedDB) {
+        resolve(null);
+        return;
+      }
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains("kv")) db.createObjectStore("kv");
+        if (!db.objectStoreNames.contains("outbox")) db.createObjectStore("outbox", { keyPath: "id" });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    }).catch(() => null);
+    return dbPromise;
+  }
+
+  async function withStore(storeName, mode, fn) {
+    const db = await openDb();
+    if (!db) return fn(null);
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, mode);
+      const store = tx.objectStore(storeName);
+      Promise.resolve(fn(store)).then((value) => {
+        tx.oncomplete = () => resolve(value);
+      }, reject);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  function reqToPromise(req) {
+    return new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  return {
+    async get(key) {
+      try {
+        return await withStore("kv", "readonly", (store) => (store ? reqToPromise(store.get(key)) : null));
+      } catch {
+        try { return JSON.parse(localStorage.getItem(`sohbet_cache_${key}`) || "null"); } catch { return null; }
+      }
+    },
+    async set(key, value) {
+      try {
+        await withStore("kv", "readwrite", (store) => {
+          if (store) store.put(value, key);
+        });
+      } catch { /* ignore quota */ }
+      try { localStorage.setItem(`sohbet_cache_${key}`, JSON.stringify(value)); } catch { /* ignore */ }
+    },
+    async remove(key) {
+      try {
+        await withStore("kv", "readwrite", (store) => {
+          if (store) store.delete(key);
+        });
+      } catch { /* ignore */ }
+      localStorage.removeItem(`sohbet_cache_${key}`);
+    },
+    async listOutbox() {
+      try {
+        const rows = await withStore("outbox", "readonly", (store) => (store ? reqToPromise(store.getAll()) : []));
+        return (rows || []).sort((a, b) => a.createdAt - b.createdAt);
+      } catch {
+        try { return JSON.parse(localStorage.getItem("sohbet_outbox") || "[]"); } catch { return []; }
+      }
+    },
+    async putOutbox(item) {
+      try {
+        await withStore("outbox", "readwrite", (store) => {
+          if (store) store.put(item);
+        });
+      } catch { /* ignore */ }
+      const rows = await this.listOutbox();
+      const next = rows.filter((row) => row.id !== item.id).concat(item).sort((a, b) => a.createdAt - b.createdAt);
+      try { localStorage.setItem("sohbet_outbox", JSON.stringify(next)); } catch { /* ignore */ }
+    },
+    async deleteOutbox(id) {
+      try {
+        await withStore("outbox", "readwrite", (store) => {
+          if (store) store.delete(id);
+        });
+      } catch { /* ignore */ }
+      const rows = (await this.listOutbox()).filter((row) => row.id !== id);
+      try { localStorage.setItem("sohbet_outbox", JSON.stringify(rows)); } catch { /* ignore */ }
+    },
+    async clearAll() {
+      try {
+        const db = await openDb();
+        if (db) {
+          await new Promise((resolve) => {
+            const tx = db.transaction(["kv", "outbox"], "readwrite");
+            tx.objectStore("kv").clear();
+            tx.objectStore("outbox").clear();
+            tx.oncomplete = resolve;
+            tx.onerror = resolve;
+          });
+        }
+      } catch { /* ignore */ }
+      Object.keys(localStorage).filter((key) => key.startsWith("sohbet_cache_")).forEach((key) => localStorage.removeItem(key));
+      localStorage.removeItem("sohbet_outbox");
+    },
+  };
+})();
+
+function pendingFromOutbox(item) {
+  return {
+    id: item.id,
+    clientId: item.id,
+    chatId: item.chatId,
+    senderId: state.user?.id,
+    senderName: state.user?.displayName || "",
+    type: item.type,
+    body: item.type === "sticker" ? item.stickerId : item.body,
+    stickerId: item.stickerId || null,
+    pending: true,
+    createdAt: item.createdAt,
+    replyTo: item.replyTo || null,
+  };
+}
+
+async function mergeOutboxMessages(chatId, messages) {
+  const outbox = (await OfflineStore.listOutbox()).filter((item) => item.chatId === chatId);
+  const merged = [...messages];
+  for (const item of outbox) {
+    if (!merged.some((msg) => msg.clientId === item.id || msg.id === item.id)) {
+      merged.push(pendingFromOutbox(item));
+    }
+  }
+  return merged.sort((a, b) => a.createdAt - b.createdAt);
+}
+
+function updateOfflineUi() {
+  state.offline = navigator.onLine === false;
+  const banner = $("#offline-banner");
+  if (banner) banner.hidden = !state.offline;
+}
+
+function reportAppState() {
+  if (!state.socket) return;
+  state.socket.emit("app:state", {
+    visible: document.visibilityState === "visible",
+    chatId: state.activeChatId,
+  });
 }
 
 function previewLabel(msg) {
@@ -374,9 +544,11 @@ function renderConversation() {
       : translated?.hidden
         ? `<button type="button" class="translate-btn" data-translate="${msg.id}">Çeviriyi göster</button>`
         : "";
-    const checks = mine && !msg.deleted && !msg.pending
-      ? `<span class="checks ${msg.receipt === "read" ? "read" : ""}" title="${msg.receipt === "read" ? "Okundu" : msg.receipt === "delivered" ? "İletildi" : "Gönderildi"}">${receiptLabel(msg.receipt)}</span>`
-      : "";
+    const checks = mine && !msg.deleted && msg.pending
+      ? `<span class="checks pending" title="Bekliyor">🕒 Bekliyor</span>`
+      : mine && !msg.deleted && !msg.pending
+        ? `<span class="checks ${msg.receipt === "read" ? "read" : ""}" title="${msg.receipt === "read" ? "Okundu" : msg.receipt === "delivered" ? "İletildi" : "Gönderildi"}">${receiptLabel(msg.receipt)}</span>`
+        : "";
     const actions = msg.deleted || msg.pending
       ? ""
       : `<div class="msg-actions">
@@ -451,17 +623,32 @@ function upsertChat(chat) {
   state.chats.sort((a, b) => (b.lastMessage?.createdAt || b.createdAt) - (a.lastMessage?.createdAt || a.createdAt));
   renderChatList();
   if (state.activeChatId === chat.id) renderConversation();
+  OfflineStore.set("chats", state.chats).catch(() => {});
 }
 
 async function loadChats() {
-  const data = await api("/api/chats");
-  state.chats = data.chats;
+  try {
+    const data = await api("/api/chats");
+    state.chats = data.chats;
+    await OfflineStore.set("chats", data.chats);
+  } catch (err) {
+    const cached = await OfflineStore.get("chats");
+    if (cached) state.chats = cached;
+    else if (!isNetworkFailure(err)) throw err;
+  }
   renderChatList();
 }
 
 async function loadUsers() {
-  const data = await api("/api/users");
-  state.users = data.users;
+  try {
+    const data = await api("/api/users");
+    state.users = data.users;
+    await OfflineStore.set("users", data.users);
+  } catch (err) {
+    const cached = await OfflineStore.get("users");
+    if (cached) state.users = cached;
+    else if (!isNetworkFailure(err)) throw err;
+  }
 }
 
 async function openChat(chatId) {
@@ -475,12 +662,20 @@ async function openChat(chatId) {
   $("#message-search").value = "";
   renderReplyBar();
   renderAttachPreview();
-  const data = await api(`/api/chats/${chatId}/messages`);
-  state.messages = data.messages;
+  try {
+    const data = await api(`/api/chats/${chatId}/messages`);
+    state.messages = await mergeOutboxMessages(chatId, data.messages);
+    await OfflineStore.set(`messages:${chatId}`, data.messages);
+    await api(`/api/chats/${chatId}/read`, { method: "POST" }).catch(() => {});
+    state.socket?.emit("chat:read", { chatId });
+  } catch (err) {
+    const cached = await OfflineStore.get(`messages:${chatId}`);
+    if (!cached && !isNetworkFailure(err)) throw err;
+    state.messages = await mergeOutboxMessages(chatId, cached || []);
+  }
   renderChatList();
   renderConversation();
-  await api(`/api/chats/${chatId}/read`, { method: "POST" });
-  state.socket?.emit("chat:read", { chatId });
+  reportAppState();
 }
 
 async function startDirect(userId) {
@@ -548,18 +743,36 @@ function connectSocket() {
   disconnectSocket();
   state.socket = io({ auth: { token: state.token } });
   window.SohbetCalls?.bindSocket(state.socket);
+  state.socket.on("connect", () => {
+    reportAppState();
+    flushOutbox().catch(() => {});
+    loadChats().catch(() => {});
+  });
   state.socket.on("message:new", async (message) => {
     if (message.chatId === state.activeChatId) {
-      if (message.senderId === state.user.id) {
-        state.messages = state.messages.filter((item) => !item.pending);
+      if (message.clientId) {
+        state.messages = state.messages.filter((item) => item.clientId !== message.clientId && item.id !== message.clientId);
+      } else if (message.senderId === state.user.id) {
+        state.messages = state.messages.filter((item) => !(item.pending && item.type === message.type && !item.clientId));
       }
       if (!state.messages.some((item) => item.id === message.id)) state.messages.push(message);
       renderConversation();
+      OfflineStore.get(`messages:${message.chatId}`).then((cached) => {
+        const next = [...(cached || []).filter((item) => item.id !== message.id), message];
+        OfflineStore.set(`messages:${message.chatId}`, next);
+      }).catch(() => {});
       if (message.senderId !== state.user.id) {
         haptic([60]);
         maybeAutoSpeak(message);
-        await api(`/api/chats/${message.chatId}/read`, { method: "POST" });
+        await api(`/api/chats/${message.chatId}/read`, { method: "POST" }).catch(() => {});
       }
+    } else {
+      OfflineStore.get(`messages:${message.chatId}`).then((cached) => {
+        if (!cached) return;
+        if (!cached.some((item) => item.id === message.id)) {
+          OfflineStore.set(`messages:${message.chatId}`, [...cached, message]);
+        }
+      }).catch(() => {});
     }
   });
   state.socket.on("message:deleted", (message) => {
@@ -589,7 +802,10 @@ function connectSocket() {
     renderChatList();
     renderConversation();
   });
-  state.socket.on("chat:upsert", (chat) => upsertChat(chat));
+  state.socket.on("chat:upsert", (chat) => {
+    upsertChat(chat);
+    OfflineStore.set("chats", state.chats).catch(() => {});
+  });
   state.socket.on("session:ended", (payload) => {
     toast(payload.reason || "Oturum sona erdi.");
     logout(false);
@@ -681,7 +897,119 @@ async function openNewGroup() {
   };
 }
 
+function pushPermission() {
+  if (!("Notification" in window)) return "unsupported";
+  return Notification.permission;
+}
+
+function pushStatusText() {
+  if (isIos() && !isStandalone()) return "iPhone'da bildirimler için önce Ana Ekrana Ekle'yi kullan";
+  if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+    return "Bu tarayıcı kapalıyken bildirimleri desteklemiyor.";
+  }
+  if (Notification.permission === "denied") return "Bildirim izni kapalı. Tarayıcı ayarlarından Sohbet için izin verin.";
+  if (Notification.permission === "granted" && state.pushReady) return "Bildirimler açık. Uygulama kapalıyken de haberin olur.";
+  return "Uygulama kapalıyken yeni mesaj ve aramaları kaçırmamak için bildirimleri açın.";
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64);
+  const output = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) output[i] = raw.charCodeAt(i);
+  return output;
+}
+
+async function currentPushSubscription() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return null;
+  const reg = await navigator.serviceWorker.ready;
+  return reg.pushManager.getSubscription();
+}
+
+async function refreshPushState() {
+  try {
+    const sub = await currentPushSubscription();
+    state.pushReady = Boolean(sub) && Notification.permission === "granted";
+  } catch {
+    state.pushReady = false;
+  }
+}
+
+async function enablePush() {
+  if (isIos() && !isStandalone()) {
+    toast("iPhone'da bildirimler için önce Ana Ekrana Ekle'yi kullan");
+    return false;
+  }
+  if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+    toast("Bu tarayıcı kapalıyken bildirimleri desteklemiyor.");
+    return false;
+  }
+  const permission = await Notification.requestPermission();
+  if (permission === "denied") {
+    toast("Bildirim izni verilmedi. İstersen tarayıcı ayarlarından açabilirsin.");
+    return false;
+  }
+  if (permission !== "granted") {
+    toast("Bildirim izni henüz verilmedi.");
+    return false;
+  }
+  try {
+    const { publicKey } = await api("/api/push/public-key");
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+    }
+    await api("/api/push/subscribe", { method: "POST", body: { subscription: sub.toJSON() } });
+    state.pushReady = true;
+    localStorage.setItem("sohbet_push", "1");
+    $("#notify-banner").hidden = true;
+    toast("Bildirimler açıldı.");
+    return true;
+  } catch (err) {
+    toast(err.message || "Bildirimler açılamadı.");
+    return false;
+  }
+}
+
+async function disablePush() {
+  try {
+    const sub = await currentPushSubscription();
+    if (sub) {
+      await api("/api/push/unsubscribe", { method: "POST", body: { endpoint: sub.endpoint } }).catch(() => {});
+      await sub.unsubscribe().catch(() => {});
+    }
+  } catch { /* ignore */ }
+  state.pushReady = false;
+  localStorage.setItem("sohbet_push", "0");
+  toast("Bildirimler kapatıldı.");
+}
+
+function maybeShowNotifyBanner() {
+  const banner = $("#notify-banner");
+  if (!banner || !state.user) return;
+  if (localStorage.getItem("sohbet_notify_dismissed") === "1") {
+    banner.hidden = true;
+    return;
+  }
+  if (isIos() && !isStandalone()) {
+    banner.hidden = false;
+    banner.querySelector("span").textContent = "iPhone'da bildirimler için önce Ana Ekrana Ekle'yi kullan";
+    return;
+  }
+  if (!("Notification" in window) || Notification.permission !== "default") {
+    banner.hidden = true;
+    return;
+  }
+  banner.hidden = false;
+}
+
 function openProfile() {
+  const pushOn = state.pushReady && pushPermission() === "granted";
   openModal("Profil", `
     <form id="profile-form" class="stack-form">
       <div style="display:flex;gap:0.8rem;align-items:center">
@@ -701,9 +1029,26 @@ function openProfile() {
           ${TRANSLATE_LANGS.map((item) => `<option value="${item.id}" ${item.id === state.translateLang ? "selected" : ""}>${item.label}</option>`).join("")}
         </select>
       </label>
+      <div class="push-box">
+        <strong>Uygulama Kapalıyken Bildirim</strong>
+        <p id="push-status">${escapeHtml(pushStatusText())}</p>
+        <button type="button" class="btn ${pushOn ? "ghost" : "primary"}" id="push-toggle">${pushOn ? "Bildirimleri Kapat" : "🔔 Bildirimleri Aç"}</button>
+      </div>
       <button class="btn primary" type="submit">Kaydet</button>
     </form>
   `);
+  $("#push-toggle").onclick = async () => {
+    if (state.pushReady && pushPermission() === "granted") await disablePush();
+    else await enablePush();
+    const status = $("#push-status");
+    const btn = $("#push-toggle");
+    if (status) status.textContent = pushStatusText();
+    if (btn) {
+      const on = state.pushReady && pushPermission() === "granted";
+      btn.textContent = on ? "Bildirimleri Kapat" : "🔔 Bildirimleri Aç";
+      btn.className = `btn ${on ? "ghost" : "primary"}`;
+    }
+  };
   $("#profile-form").onsubmit = async (event) => {
     event.preventDefault();
     const form = event.target;
@@ -896,7 +1241,7 @@ function validateLocalFile(file) {
 }
 
 function replacePending(tempId, message, localUrl) {
-  state.messages = state.messages.filter((item) => item.id !== tempId);
+  state.messages = state.messages.filter((item) => item.id !== tempId && item.clientId !== tempId);
   if (!state.messages.some((item) => item.id === message.id)) state.messages.push(message);
   if (localUrl) URL.revokeObjectURL(localUrl);
   renderConversation();
@@ -911,14 +1256,68 @@ async function postChatPayload(chat, fd, temp) {
       state.messages.push(data.message);
       renderConversation();
     }
+    const cached = (await OfflineStore.get(`messages:${chat.id}`)) || [];
+    await OfflineStore.set(`messages:${chat.id}`, [...cached.filter((item) => item.id !== data.message.id), data.message]);
     return data.message;
   } catch (err) {
-    if (temp) {
+    if (temp && !temp.keepOnFail) {
       state.messages = state.messages.filter((item) => item.id !== temp.id);
       if (localUrl) URL.revokeObjectURL(localUrl);
       renderConversation();
     }
     throw err;
+  }
+}
+
+async function enqueueOutbox(item) {
+  await OfflineStore.putOutbox(item);
+  if (state.activeChatId === item.chatId) {
+    if (!state.messages.some((msg) => msg.id === item.id || msg.clientId === item.id)) {
+      state.messages.push(pendingFromOutbox(item));
+      renderConversation();
+    }
+  }
+  const chat = state.chats.find((entry) => entry.id === item.chatId);
+  if (chat) {
+    chat.lastMessage = {
+      id: item.id,
+      body: item.type === "sticker" ? "Sticker" : item.body,
+      senderName: state.user.displayName,
+      senderId: state.user.id,
+      createdAt: item.createdAt,
+      type: item.type,
+    };
+    upsertChat(chat);
+  }
+}
+
+async function flushOutbox() {
+  if (state.flushingOutbox || !state.user || navigator.onLine === false) return;
+  state.flushingOutbox = true;
+  try {
+    const items = await OfflineStore.listOutbox();
+    for (const item of items) {
+      const fd = new FormData();
+      fd.append("clientId", item.id);
+      if (item.replyToId) fd.append("replyToId", item.replyToId);
+      if (item.type === "sticker") fd.append("stickerId", item.stickerId);
+      else fd.append("body", item.body);
+      try {
+        const data = await api(`/api/chats/${item.chatId}/messages`, { method: "POST", body: fd });
+        await OfflineStore.deleteOutbox(item.id);
+        if (state.activeChatId === item.chatId) replacePending(item.id, data.message);
+      } catch (err) {
+        if (isNetworkFailure(err)) break;
+        await OfflineStore.deleteOutbox(item.id);
+        if (state.activeChatId === item.chatId) {
+          state.messages = state.messages.filter((msg) => msg.id !== item.id);
+          renderConversation();
+        }
+        toast(err.message);
+      }
+    }
+  } finally {
+    state.flushingOutbox = false;
   }
 }
 
@@ -936,18 +1335,26 @@ async function sendMessage(event) {
       return;
     }
   }
+  if (state.file && (navigator.onLine === false || state.offline)) {
+    toast("Dosya göndermek için internet gerekli. Metin ve sticker çevrimdışı kuyruğa alınabilir.");
+    return;
+  }
+  const clientId = makeClientId();
   const fd = new FormData();
   fd.append("body", body);
+  fd.append("clientId", clientId);
   if (state.replyTo) fd.append("replyToId", state.replyTo.id);
   const file = state.file;
   if (file) fd.append("file", file);
 
   const kind = file ? classifyLocalFile(file) : "text";
+  const replyTo = state.replyTo;
   let temp = null;
   if (file && (kind === "image" || kind === "video" || kind === "audio")) {
     const localUrl = URL.createObjectURL(file);
     temp = {
-      id: `temp-${Date.now()}`,
+      id: clientId,
+      clientId,
       chatId: chat.id,
       senderId: state.user.id,
       senderName: state.user.displayName,
@@ -956,7 +1363,7 @@ async function sendMessage(event) {
       pending: true,
       localUrl,
       createdAt: Date.now(),
-      replyTo: state.replyTo,
+      replyTo,
     };
     state.messages.push(temp);
   }
@@ -971,11 +1378,59 @@ async function sendMessage(event) {
   renderAttachPreview();
   renderConversation();
   emitActivity(false);
+
+  if (!file && (navigator.onLine === false || state.offline)) {
+    await enqueueOutbox({
+      id: clientId,
+      chatId: chat.id,
+      type: "text",
+      body,
+      replyToId: replyTo?.id || null,
+      replyTo,
+      createdAt: Date.now(),
+    });
+    return;
+  }
+
+  if (!file) {
+    temp = {
+      id: clientId,
+      clientId,
+      chatId: chat.id,
+      senderId: state.user.id,
+      senderName: state.user.displayName,
+      type: "text",
+      body,
+      pending: true,
+      createdAt: Date.now(),
+      replyTo,
+      keepOnFail: true,
+    };
+    state.messages.push(temp);
+    renderConversation();
+  }
+
   state.sending = true;
   try {
     await postChatPayload(chat, fd, temp);
   } catch (err) {
-    toast(err.message);
+    if (!file && isNetworkFailure(err)) {
+      await enqueueOutbox({
+        id: clientId,
+        chatId: chat.id,
+        type: "text",
+        body,
+        replyToId: replyTo?.id || null,
+        replyTo,
+        createdAt: temp?.createdAt || Date.now(),
+      });
+    } else {
+      if (temp) {
+        state.messages = state.messages.filter((item) => item.id !== temp.id);
+        renderConversation();
+      }
+      toast(err.message);
+    }
   } finally {
     state.sending = false;
   }
@@ -984,8 +1439,10 @@ async function sendMessage(event) {
 async function sendSticker(stickerId) {
   const chat = activeChat();
   if (!chat) return;
+  const clientId = makeClientId();
   const temp = {
-    id: `temp-sticker-${Date.now()}`,
+    id: clientId,
+    clientId,
     chatId: chat.id,
     senderId: state.user.id,
     senderName: state.user.displayName,
@@ -994,16 +1451,42 @@ async function sendSticker(stickerId) {
     stickerId,
     pending: true,
     createdAt: Date.now(),
+    keepOnFail: true,
   };
   state.messages.push(temp);
   $("#sticker-picker").hidden = true;
   renderConversation();
+  if (navigator.onLine === false || state.offline) {
+    await enqueueOutbox({
+      id: clientId,
+      chatId: chat.id,
+      type: "sticker",
+      stickerId,
+      body: stickerId,
+      createdAt: temp.createdAt,
+    });
+    return;
+  }
   const fd = new FormData();
   fd.append("stickerId", stickerId);
+  fd.append("clientId", clientId);
   try {
     await postChatPayload(chat, fd, temp);
   } catch (err) {
-    toast(err.message);
+    if (isNetworkFailure(err)) {
+      await enqueueOutbox({
+        id: clientId,
+        chatId: chat.id,
+        type: "sticker",
+        stickerId,
+        body: stickerId,
+        createdAt: temp.createdAt,
+      });
+    } else {
+      state.messages = state.messages.filter((item) => item.id !== clientId);
+      renderConversation();
+      toast(err.message);
+    }
   }
 }
 
@@ -1085,7 +1568,7 @@ function finishRecording(send) {
     if (!chat) return;
     const localUrl = URL.createObjectURL(file);
     const temp = {
-      id: `temp-audio-${Date.now()}`,
+      id: makeClientId(),
       chatId: chat.id,
       senderId: state.user.id,
       senderName: state.user.displayName,
@@ -1095,10 +1578,19 @@ function finishRecording(send) {
       localUrl,
       createdAt: Date.now(),
     };
+    temp.clientId = temp.id;
     state.messages.push(temp);
     renderConversation();
+    if (navigator.onLine === false || state.offline) {
+      state.messages = state.messages.filter((item) => item.id !== temp.id);
+      URL.revokeObjectURL(localUrl);
+      renderConversation();
+      toast("Sesli mesaj göndermek için internet gerekli.");
+      return;
+    }
     const fd = new FormData();
     fd.append("file", file);
+    fd.append("clientId", temp.id);
     try {
       await postChatPayload(chat, fd, temp);
     } catch (err) {
@@ -1298,6 +1790,12 @@ function setupPwa() {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     });
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      const data = event.data || {};
+      if (data.type === "open-chat" && data.conversationId && state.user) {
+        openChat(data.conversationId).catch((err) => toast(err.message));
+      }
+    });
   }
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();
@@ -1312,6 +1810,42 @@ function setupPwa() {
     $("#install-banner").hidden = true;
     localStorage.setItem("sohbet_install_dismissed", "1");
   };
+  $("#notify-banner-btn").onclick = () => enablePush().then(() => maybeShowNotifyBanner());
+  $("#notify-banner-close").onclick = () => {
+    $("#notify-banner").hidden = true;
+    localStorage.setItem("sohbet_notify_dismissed", "1");
+  };
+}
+
+function setupConnectivity() {
+  updateOfflineUi();
+  window.addEventListener("online", () => {
+    updateOfflineUi();
+    if (state.user) {
+      connectSocket();
+      loadChats().catch(() => {});
+      flushOutbox().catch(() => {});
+      toast("Bağlantı geldi. Bekleyen mesajlar gönderiliyor.");
+    }
+  });
+  window.addEventListener("offline", () => {
+    updateOfflineUi();
+  });
+  document.addEventListener("visibilitychange", reportAppState);
+  window.addEventListener("focus", reportAppState);
+  window.addEventListener("blur", reportAppState);
+}
+
+async function openChatFromQuery() {
+  const params = new URLSearchParams(window.location.search);
+  const chatId = params.get("chat");
+  if (!chatId || !state.user) return;
+  if (!state.chats.some((chat) => chat.id === chatId)) {
+    await loadChats().catch(() => {});
+  }
+  if (state.chats.some((chat) => chat.id === chatId)) {
+    await openChat(chatId);
+  }
 }
 
 let typingTimer = null;
@@ -1327,21 +1861,36 @@ async function afterLogin(payload) {
   state.user = payload.user;
   state.token = payload.token || state.token;
   if (payload.token) localStorage.setItem("sohbet_token", payload.token);
+  await OfflineStore.set("user", state.user);
   showMessenger();
-  connectSocket();
+  updateOfflineUi();
+  if (navigator.onLine !== false) connectSocket();
   await Promise.all([loadChats(), loadUsers()]);
+  await refreshPushState();
+  maybeShowNotifyBanner();
+  reportAppState();
+  if (navigator.onLine !== false) flushOutbox().catch(() => {});
 }
 
 async function logout(callApi = true) {
   stopSpeech();
   cancelRecording();
   window.SohbetCalls?.hangup();
+  try {
+    const sub = await currentPushSubscription();
+    if (sub && callApi) {
+      await api("/api/push/unsubscribe", { method: "POST", body: { endpoint: sub.endpoint } }).catch(() => {});
+    }
+  } catch { /* ignore */ }
   if (callApi) await api("/api/auth/logout", { method: "POST" }).catch(() => {});
   state.user = null;
   state.token = "";
   state.chats = [];
   state.activeChatId = null;
+  state.pushReady = false;
   localStorage.removeItem("sohbet_token");
+  await OfflineStore.clearAll();
+  $("#notify-banner").hidden = true;
   showAuth();
 }
 
@@ -1390,6 +1939,7 @@ function renderDemoBox() {
 async function boot() {
   applyTheme();
   setupPwa();
+  setupConnectivity();
   $("#emoji-picker").innerHTML = EMOJIS.map((emoji) => `<button type="button" data-emoji="${emoji}">${emoji}</button>`).join("");
   renderStickerPicker();
   if (speechSupported()) window.speechSynthesis.getVoices();
@@ -1412,8 +1962,17 @@ async function boot() {
     try {
       const data = await api("/api/me");
       await afterLogin({ user: data.user, token: state.token });
+      await openChatFromQuery();
       return;
-    } catch {
+    } catch (err) {
+      if (isNetworkFailure(err)) {
+        const cached = await OfflineStore.get("user");
+        if (cached) {
+          await afterLogin({ user: cached, token: state.token });
+          await openChatFromQuery();
+          return;
+        }
+      }
       localStorage.removeItem("sohbet_token");
       state.token = "";
     }
@@ -1502,6 +2061,7 @@ $("#back-btn").onclick = () => {
   state.activeChatId = null;
   renderConversation();
   renderChatList();
+  reportAppState();
 };
 $("#chat-info-btn").onclick = openChatInfo;
 $("#chat-peer-btn").onclick = openChatInfo;
@@ -1522,8 +2082,17 @@ $("#message-search").addEventListener("input", async () => {
   const chat = activeChat();
   if (!chat) return;
   const q = $("#message-search").value.trim();
-  const data = await api(`/api/chats/${chat.id}/messages?q=${encodeURIComponent(q)}`);
-  state.messages = data.messages;
+  try {
+    const data = await api(`/api/chats/${chat.id}/messages?q=${encodeURIComponent(q)}`);
+    state.messages = data.messages;
+  } catch (err) {
+    const cached = (await OfflineStore.get(`messages:${chat.id}`)) || [];
+    const needle = q.toLocaleLowerCase("tr-TR");
+    state.messages = needle
+      ? cached.filter((msg) => String(msg.body || "").toLocaleLowerCase("tr-TR").includes(needle))
+      : await mergeOutboxMessages(chat.id, cached);
+    if (!cached.length && !isNetworkFailure(err)) toast(err.message);
+  }
   renderConversation();
 });
 $("#composer").addEventListener("submit", sendMessage);
