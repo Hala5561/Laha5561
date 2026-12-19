@@ -52,7 +52,18 @@ const state = {
   offline: typeof navigator !== "undefined" ? navigator.onLine === false : false,
   flushingOutbox: false,
   pushReady: false,
+  appLocked: false,
+  pinBuffer: "",
+  lockMode: "app",
+  pendingChatId: null,
+  unlockedChats: new Set(),
 };
+
+const PIN_SALT_KEY = "sohbet_pin_salt";
+const PIN_HASH_KEY = "sohbet_pin_hash";
+const APP_LOCK_KEY = "sohbet_app_lock";
+const LOCKED_CHATS_KEY = "sohbet_locked_chats";
+let lockWaiter = null;
 
 const recorder = {
   media: null,
@@ -535,6 +546,7 @@ function showMessenger() {
   $("#rail-admin").hidden = !isAdmin;
   $("#sidebar-admin").hidden = !isAdmin;
   renderRailAvatar();
+  updateLockButtons();
 }
 
 function paintProfileButton(btn) {
@@ -566,12 +578,245 @@ function typingText(chat, info) {
   return chat?.type === "group" ? `${info.displayName} yazıyor...` : "yazıyor...";
 }
 
+function pinEnabled() {
+  return Boolean(localStorage.getItem(PIN_HASH_KEY) && localStorage.getItem(PIN_SALT_KEY));
+}
+
+function appLockEnabled() {
+  return pinEnabled() && localStorage.getItem(APP_LOCK_KEY) !== "0";
+}
+
+function lockedChatIds() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LOCKED_CHATS_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistLockedChats(ids) {
+  localStorage.setItem(LOCKED_CHATS_KEY, JSON.stringify([...new Set(ids.map(String))]));
+}
+
+function isChatLocked(chatId) {
+  return lockedChatIds().includes(String(chatId)) && !state.unlockedChats.has(String(chatId));
+}
+
+function disappearingText(seconds) {
+  if (Number(seconds) === 86400) return "24 saat";
+  if (Number(seconds) === 604800) return "7 gün";
+  return "Kapalı";
+}
+
+function visibleMessages(list) {
+  const stamp = Date.now();
+  return (list || []).filter((msg) => !msg.expiresAt || msg.expiresAt > stamp);
+}
+
+async function hashPin(pin, salt) {
+  const encoder = new TextEncoder();
+  const material = await crypto.subtle.importKey("raw", encoder.encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: encoder.encode(salt), iterations: 120000, hash: "SHA-256" },
+    material,
+    256
+  );
+  return [...new Uint8Array(bits)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function savePin(pin) {
+  const salt = [...crypto.getRandomValues(new Uint8Array(16))]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  const hash = await hashPin(pin, salt);
+  localStorage.setItem(PIN_SALT_KEY, salt);
+  localStorage.setItem(PIN_HASH_KEY, hash);
+  localStorage.setItem(APP_LOCK_KEY, "1");
+}
+
+async function verifyPin(pin) {
+  const salt = localStorage.getItem(PIN_SALT_KEY);
+  const expected = localStorage.getItem(PIN_HASH_KEY);
+  if (!salt || !expected || !/^\d{4}$/.test(pin)) return false;
+  return (await hashPin(pin, salt)) === expected;
+}
+
+function clearPin() {
+  localStorage.removeItem(PIN_SALT_KEY);
+  localStorage.removeItem(PIN_HASH_KEY);
+  localStorage.removeItem(APP_LOCK_KEY);
+  localStorage.removeItem(LOCKED_CHATS_KEY);
+  state.unlockedChats = new Set();
+}
+
+function updateLockButtons() {
+  const show = Boolean(state.user) && appLockEnabled();
+  const rail = $("#rail-lock");
+  const sidebar = $("#sidebar-lock");
+  if (rail) rail.hidden = !show;
+  if (sidebar) sidebar.hidden = !show;
+}
+
+function renderPinDots() {
+  const dots = $("#lock-dots");
+  if (!dots) return;
+  [...dots.querySelectorAll("i")].forEach((dot, index) => {
+    dot.classList.toggle("filled", index < state.pinBuffer.length);
+  });
+}
+
+function setLockError(message) {
+  const el = $("#lock-error");
+  if (!el) return;
+  el.hidden = !message;
+  el.textContent = message || "";
+}
+
+function hideLockOverlay() {
+  const overlay = $("#lock-overlay");
+  if (overlay) overlay.hidden = true;
+  state.pinBuffer = "";
+  state.appLocked = false;
+  renderPinDots();
+  setLockError("");
+}
+
+function showLockOverlay({ title, copy, cancelable = false, mode = "app" } = {}) {
+  state.lockMode = mode;
+  state.pinBuffer = "";
+  $("#lock-title").textContent = title || "Sohbet Kilitli";
+  $("#lock-copy").textContent = copy || "Devam etmek için 4 haneli PIN kodunuzu girin.";
+  $("#lock-cancel").hidden = !cancelable;
+  $("#lock-overlay").hidden = false;
+  setLockError("");
+  renderPinDots();
+  if (mode === "app") state.appLocked = true;
+}
+
+function waitForPin(options) {
+  return new Promise((resolve) => {
+    lockWaiter = resolve;
+    showLockOverlay(options);
+  });
+}
+
+async function finishPinEntry(success) {
+  const waiter = lockWaiter;
+  lockWaiter = null;
+  hideLockOverlay();
+  if (waiter) waiter(success);
+}
+
+async function handlePinDigit(value) {
+  if ($("#lock-overlay").hidden) return;
+  if (value === "cancel") {
+    await finishPinEntry(false);
+    return;
+  }
+  if (value === "back") {
+    state.pinBuffer = state.pinBuffer.slice(0, -1);
+    renderPinDots();
+    return;
+  }
+  if (!/^\d$/.test(value) || state.pinBuffer.length >= 4) return;
+  state.pinBuffer += value;
+  renderPinDots();
+  if (state.pinBuffer.length < 4) return;
+  const ok = await verifyPin(state.pinBuffer);
+  if (!ok) {
+    state.pinBuffer = "";
+    renderPinDots();
+    setLockError("PIN hatalı. Lütfen tekrar deneyin.");
+    haptic([40, 40, 40]);
+    return;
+  }
+  if (state.lockMode === "chat" && state.pendingChatId) {
+    state.unlockedChats.add(String(state.pendingChatId));
+  }
+  await finishPinEntry(true);
+}
+
+async function requirePin(options) {
+  if (!pinEnabled()) {
+    toast("Önce Ayarlar’dan 4 haneli bir PIN oluşturun.");
+    return false;
+  }
+  return waitForPin(options);
+}
+
+async function lockApp() {
+  if (!appLockEnabled() || !state.user) return;
+  if (state.appLocked && !$("#lock-overlay").hidden) return;
+  state.unlockedChats = new Set();
+  closeModal();
+  await waitForPin({
+    title: "Sohbet Kilitli",
+    copy: "Devam etmek için 4 haneli PIN kodunuzu girin.",
+    cancelable: false,
+    mode: "app",
+  });
+}
+
+async function toggleChatLock(chatId) {
+  const id = String(chatId || "");
+  if (!id) return;
+  if (!pinEnabled()) {
+    toast("Sohbeti kilitlemek için önce Ayarlar’dan PIN oluşturun.");
+    openSettings();
+    return;
+  }
+  const locked = lockedChatIds().includes(id);
+  const ok = await requirePin({
+    title: locked ? "Sohbet Kilidini Aç" : "Sohbeti Kilitle",
+    copy: locked ? "Kilidi kaldırmak için PIN girin." : "Bu sohbeti kilitlemek için PIN girin.",
+    cancelable: true,
+    mode: "verify",
+  });
+  if (!ok) return;
+  if (locked) {
+    persistLockedChats(lockedChatIds().filter((item) => item !== id));
+    state.unlockedChats.delete(id);
+    toast("Sohbet kilidi açıldı.");
+  } else {
+    persistLockedChats([...lockedChatIds(), id]);
+    state.unlockedChats.delete(id);
+    toast("Sohbet kilitlendi.");
+    if (state.activeChatId === id) {
+      state.activeChatId = null;
+      renderConversation();
+    }
+  }
+  renderChatList();
+}
+
+async function downloadBackup(scope) {
+  const path = scope === "family" ? "/api/backup/export?scope=family" : "/api/backup/export";
+  const headers = {};
+  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  const res = await fetch(path, { credentials: "include", headers });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || "Yedek indirilemedi.");
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = scope === "family" ? "sohbet-aile-yedek.json" : "sohbet-yedek.json";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 function renderChatList() {
   const q = $("#chat-search").value.trim().toLocaleLowerCase("tr-TR");
   const list = $("#chat-list");
   const chats = state.chats.filter((chat) => {
     if (!q) return true;
-    return `${chat.name} ${chat.lastMessage?.body || ""} ${chat.peer?.handle || ""}`
+    const preview = isChatLocked(chat.id) ? "" : (chat.lastMessage?.body || "");
+    return `${chat.name} ${preview} ${chat.peer?.handle || ""}`
       .toLocaleLowerCase("tr-TR")
       .includes(q);
   });
@@ -588,14 +833,17 @@ function renderChatList() {
 
   const chatHtml = chats.map((chat) => {
     const typing = typingInfo(chat.id);
-    const preview = typing
-      ? typingText(chat, typing)
-      : chat.lastMessage
-        ? `${chat.lastMessage.senderId === state.user.id ? "Siz: " : ""}${chat.lastMessage.body}`
-        : "Henüz mesaj yok";
+    const locked = isChatLocked(chat.id);
+    const preview = locked
+      ? "🔒 Kilitli sohbet"
+      : typing
+        ? typingText(chat, typing)
+        : chat.lastMessage
+          ? `${chat.lastMessage.senderId === state.user.id ? "Siz: " : ""}${chat.lastMessage.body}`
+          : "Henüz mesaj yok";
     const person = chat.peer || { displayName: chat.name, avatarColor: "#0f766e" };
     return `
-      <button type="button" class="chat-item ${chat.id === state.activeChatId ? "active" : ""}" data-chat-id="${chat.id}">
+      <button type="button" class="chat-item ${chat.id === state.activeChatId ? "active" : ""} ${locked ? "locked" : ""}" data-chat-id="${chat.id}">
         ${avatarHtml(person)}
         <span class="meta">
           <strong>${escapeHtml(chat.name)}</strong>
@@ -686,9 +934,22 @@ function renderConversation() {
   const person = chat.peer || { displayName: chat.name, avatarColor: "#0f766e" };
   paintAvatar($("#chat-avatar"), person);
   updateCallFallbackUi();
+  const disappearBadge = $("#chat-disappear-badge");
+  if (disappearBadge) {
+    const seconds = Number(chat.disappearingSeconds) || 0;
+    disappearBadge.hidden = !seconds;
+    disappearBadge.textContent = seconds ? `⏱️ Kaybolan mesajlar: ${disappearingText(seconds)}` : "";
+  }
+  const lockBtn = $("#chat-lock-btn");
+  if (lockBtn) {
+    const locked = lockedChatIds().includes(String(chat.id));
+    lockBtn.title = locked ? "Sohbet Kilidini Aç" : "Sohbeti Kilitle";
+    lockBtn.setAttribute("aria-label", lockBtn.title);
+  }
 
   const list = $("#message-list");
   let lastDay = "";
+  state.messages = visibleMessages(state.messages);
   list.innerHTML = state.messages.map((msg) => {
     const day = formatDay(msg.createdAt);
     const chip = day !== lastDay ? `<div class="day-chip">${escapeHtml(day)}</div>` : "";
@@ -838,6 +1099,17 @@ async function loadUsers() {
 }
 
 async function openChat(chatId) {
+  if (isChatLocked(chatId)) {
+    state.pendingChatId = chatId;
+    const ok = await requirePin({
+      title: "Sohbet Kilitli",
+      copy: "Bu sohbeti açmak için PIN kodunuzu girin.",
+      cancelable: true,
+      mode: "chat",
+    });
+    state.pendingChatId = null;
+    if (!ok) return;
+  }
   state.activeChatId = chatId;
   state.replyTo = null;
   state.file = null;
@@ -850,14 +1122,14 @@ async function openChat(chatId) {
   renderAttachPreview();
   try {
     const data = await api(`/api/chats/${chatId}/messages`);
-    state.messages = await mergeOutboxMessages(chatId, data.messages);
+    state.messages = visibleMessages(await mergeOutboxMessages(chatId, data.messages));
     await OfflineStore.set(`messages:${chatId}`, data.messages);
     await api(`/api/chats/${chatId}/read`, { method: "POST" }).catch(() => {});
     state.socket?.emit("chat:read", { chatId });
   } catch (err) {
     const cached = await OfflineStore.get(`messages:${chatId}`);
     if (!cached && !isNetworkFailure(err)) throw err;
-    state.messages = await mergeOutboxMessages(chatId, cached || []);
+    state.messages = visibleMessages(await mergeOutboxMessages(chatId, cached || []));
   }
   renderChatList();
   renderConversation();
@@ -943,6 +1215,7 @@ function connectSocket() {
         state.messages = state.messages.filter((item) => !(item.pending && item.type === message.type && !item.clientId));
       }
       if (!state.messages.some((item) => item.id === message.id)) state.messages.push(message);
+      state.messages = visibleMessages(state.messages);
       renderConversation();
       OfflineStore.get(`messages:${message.chatId}`).then((cached) => {
         const next = [...(cached || []).filter((item) => item.id !== message.id), message];
@@ -997,6 +1270,24 @@ function connectSocket() {
   state.socket.on("chat:upsert", (chat) => {
     upsertChat(chat);
     OfflineStore.set("chats", state.chats).catch(() => {});
+  });
+  state.socket.on("chat:disappearing", ({ chatId, disappearingSeconds }) => {
+    state.chats = state.chats.map((chat) => (
+      chat.id === chatId ? { ...chat, disappearingSeconds } : chat
+    ));
+    if (state.activeChatId === chatId) renderConversation();
+    renderChatList();
+  });
+  state.socket.on("messages:expired", ({ chatId, messageIds }) => {
+    const ids = new Set(messageIds || []);
+    if (chatId === state.activeChatId) {
+      state.messages = state.messages.filter((msg) => !ids.has(msg.id));
+      renderConversation();
+    }
+    OfflineStore.get(`messages:${chatId}`).then((cached) => {
+      if (!cached) return;
+      OfflineStore.set(`messages:${chatId}`, cached.filter((msg) => !ids.has(msg.id)));
+    }).catch(() => {});
   });
   state.socket.on("session:ended", (payload) => {
     toast(payload.reason || "Oturum sona erdi.");
@@ -1452,6 +1743,29 @@ function openSettings() {
           </select>
         </label>
       </section>
+      <section class="settings-section" id="settings-security">
+        <h3>Güvenlik ve Yedekleme</h3>
+        <p class="trust-badge">🛡️ Mesajlar sunucuda AES-256 ile şifreli saklanır</p>
+        <p class="settings-hint">PIN bu cihazda tuzlanmış özet olarak saklanır; düz metin tutulmaz.</p>
+        <div class="pin-grid">
+          ${pinEnabled() ? `<label>Mevcut PIN<input id="pin-current" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••"></label>` : ""}
+          <label>${pinEnabled() ? "Yeni PIN" : "4 haneli PIN"}<input id="pin-new" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••"></label>
+          <label>PIN tekrar<input id="pin-confirm" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••"></label>
+          <button type="button" class="btn primary" id="pin-save">${pinEnabled() ? "PIN Değiştir" : "PIN Oluştur"}</button>
+          ${pinEnabled() ? `<button type="button" class="btn ghost" id="pin-disable">PIN Kilidini Kapat</button>` : ""}
+        </div>
+        <button type="button" class="btn ghost" id="backup-export">💾 Sohbet Yedeği İndir</button>
+        ${state.user?.isAdmin ? `
+          <button type="button" class="btn ghost" id="backup-family-export">Aile Yedeğini İndir</button>
+          <div class="file-pick-row">
+            <input id="backup-import-file" type="file" accept="application/json,.json" hidden>
+            <button type="button" class="btn ghost" id="backup-file-btn">Yedek Dosyası Seç</button>
+            <p class="settings-hint" id="backup-file-name">Dosya seçilmedi</p>
+          </div>
+          <button type="button" class="btn primary" id="backup-import">Yedekten Geri Yükle</button>
+        ` : ""}
+        <p class="backup-status" id="backup-status">Yedekleriniz bu cihaza JSON olarak iner. Geri yükleme yalnızca aile yöneticisi içindir.</p>
+      </section>
       <section class="settings-section">
         <h3>Hesap ve Uygulama</h3>
         <label>Telefon Numarası
@@ -1519,6 +1833,89 @@ function openSettings() {
   $("#settings-profile").onclick = () => openProfile();
   $("#settings-install").onclick = () => promptInstall();
   $("#settings-logout").onclick = () => logout();
+  $("#pin-save").onclick = async () => {
+    const next = String($("#pin-new").value || "").trim();
+    const confirmPin = String($("#pin-confirm").value || "").trim();
+    const current = $("#pin-current") ? String($("#pin-current").value || "").trim() : "";
+    try {
+      if (!/^\d{4}$/.test(next)) throw new Error("PIN 4 haneli olmalı.");
+      if (next !== confirmPin) throw new Error("PIN kodları eşleşmiyor.");
+      if (pinEnabled() && !(await verifyPin(current))) throw new Error("Mevcut PIN hatalı.");
+      await savePin(next);
+      updateLockButtons();
+      toast(current ? "PIN güncellendi." : "PIN oluşturuldu. Uygulama kilidi hazır.");
+      openSettings();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+  if ($("#pin-disable")) {
+    $("#pin-disable").onclick = async () => {
+      const current = String($("#pin-current")?.value || "").trim();
+      if (!(await verifyPin(current))) {
+        toast("Mevcut PIN hatalı.");
+        return;
+      }
+      clearPin();
+      updateLockButtons();
+      toast("PIN kilidi kapatıldı.");
+      openSettings();
+    };
+  }
+  $("#backup-export").onclick = async () => {
+    const status = $("#backup-status");
+    try {
+      await downloadBackup("user");
+      if (status) status.textContent = "Sohbet yedeğiniz indirildi.";
+      toast("Sohbet yedeği indirildi.");
+    } catch (err) {
+      if (status) status.textContent = err.message;
+      toast(err.message);
+    }
+  };
+  if ($("#backup-family-export")) {
+    $("#backup-family-export").onclick = async () => {
+      const status = $("#backup-status");
+      try {
+        await downloadBackup("family");
+        if (status) status.textContent = "Aile yedeği indirildi.";
+        toast("Aile yedeği indirildi.");
+      } catch (err) {
+        if (status) status.textContent = err.message;
+        toast(err.message);
+      }
+    };
+  }
+  if ($("#backup-file-btn")) {
+    $("#backup-file-btn").onclick = () => $("#backup-import-file")?.click();
+    $("#backup-import-file").onchange = () => {
+      const file = $("#backup-import-file").files?.[0];
+      const name = $("#backup-file-name");
+      if (name) name.textContent = file ? file.name : "Dosya seçilmedi";
+    };
+  }
+  if ($("#backup-import")) {
+    $("#backup-import").onclick = async () => {
+      const status = $("#backup-status");
+      const file = $("#backup-import-file")?.files?.[0];
+      if (!file) {
+        toast("Geri yüklenecek yedek dosyasını seçin.");
+        return;
+      }
+      if (!window.confirm("Aile yedeği geri yüklensin mi? Hesaplar ve sohbetler yedekteki kayıtlarla güncellenir.")) return;
+      try {
+        const payload = JSON.parse(await file.text());
+        const data = await api("/api/backup/import", { method: "POST", body: payload });
+        await Promise.all([loadChats(), loadUsers(), loadMyStickers()]);
+        if (status) status.textContent = data.message || "Yedek geri yüklendi.";
+        toast(data.message || "Yedek geri yüklendi.");
+      } catch (err) {
+        const message = err.message || "Yedek geri yüklenemedi.";
+        if (status) status.textContent = message;
+        toast(message);
+      }
+    };
+  }
 }
 
 async function saveProfilePhone(phone) {
@@ -1627,11 +2024,37 @@ function openChatInfo() {
     </div>`).join("");
   const canAdd = chat.type === "group" && (chat.myRole === "admin" || state.user.isAdmin);
   const tel = telHref(chat.peer?.phone);
+  const locked = lockedChatIds().includes(String(chat.id));
+  const seconds = Number(chat.disappearingSeconds) || 0;
   openModal(chat.type === "group" ? "Grup Bilgisi" : "Kişi Bilgisi", `
     <div>${members}</div>
     ${tel ? `<a class="btn primary" href="${tel}">Normal Hattan Ara</a>` : ""}
+    <p class="trust-badge">🛡️ Mesajlar sunucuda AES-256 ile şifreli saklanır</p>
+    <label>⏱️ Kaybolan Mesajlar
+      <select id="disappearing-select">
+        <option value="0" ${seconds === 0 ? "selected" : ""}>Kapalı</option>
+        <option value="86400" ${seconds === 86400 ? "selected" : ""}>24 saat</option>
+        <option value="604800" ${seconds === 604800 ? "selected" : ""}>7 gün</option>
+      </select>
+    </label>
+    <button type="button" class="btn ghost" id="chat-lock-toggle">${locked ? "Sohbet Kilidini Aç" : "Sohbeti Kilitle"}</button>
     ${canAdd ? `<button type="button" class="btn ghost" id="add-member-btn">Üye Ekle</button>` : ""}
   `);
+  $("#disappearing-select").onchange = async () => {
+    try {
+      const data = await api(`/api/chats/${chat.id}/disappearing`, {
+        method: "PATCH",
+        body: { seconds: Number($("#disappearing-select").value) },
+      });
+      upsertChat(data.chat);
+      toast(Number(data.chat.disappearingSeconds)
+        ? `Kaybolan mesajlar: ${disappearingText(data.chat.disappearingSeconds)}`
+        : "Kaybolan mesajlar kapatıldı.");
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+  $("#chat-lock-toggle").onclick = () => toggleChatLock(chat.id).catch((err) => toast(err.message));
   if (canAdd) {
     $("#add-member-btn").onclick = async () => {
       await loadUsers();
@@ -2398,7 +2821,10 @@ function setupConnectivity() {
   window.addEventListener("offline", () => {
     updateOfflineUi();
   });
-  document.addEventListener("visibilitychange", reportAppState);
+  document.addEventListener("visibilitychange", () => {
+    reportAppState();
+    if (document.hidden && appLockEnabled() && state.user) lockApp().catch(() => {});
+  });
   window.addEventListener("focus", reportAppState);
   window.addEventListener("blur", reportAppState);
 }
@@ -2432,6 +2858,7 @@ async function afterLogin(payload) {
   showMessenger();
   updateOfflineUi();
   if (navigator.onLine !== false) connectSocket();
+  if (appLockEnabled()) lockApp().catch(() => {});
   await Promise.all([loadChats(), loadUsers(), loadMyStickers()]);
   renderStickerPicker();
   await refreshPushState();
@@ -2456,6 +2883,8 @@ async function logout(callApi = true) {
   state.chats = [];
   state.activeChatId = null;
   state.pushReady = false;
+  state.unlockedChats = new Set();
+  hideLockOverlay();
   localStorage.removeItem("sohbet_token");
   await OfflineStore.clearAll();
   $("#notify-banner").hidden = true;
@@ -2621,6 +3050,22 @@ $("#open-profile").onclick = openProfile;
 $("#sidebar-profile").onclick = openProfile;
 $("#rail-settings").onclick = openSettings;
 $("#sidebar-settings").onclick = openSettings;
+$("#rail-lock").onclick = () => lockApp().catch((err) => toast(err.message));
+$("#sidebar-lock").onclick = () => lockApp().catch((err) => toast(err.message));
+$("#chat-lock-btn").onclick = () => {
+  const chat = activeChat();
+  if (chat) toggleChatLock(chat.id).catch((err) => toast(err.message));
+};
+$("#lock-keypad").onclick = (event) => {
+  const btn = event.target.closest("[data-pin]");
+  if (btn) handlePinDigit(btn.dataset.pin).catch((err) => toast(err.message));
+};
+document.addEventListener("keydown", (event) => {
+  if ($("#lock-overlay").hidden) return;
+  if (/^\d$/.test(event.key)) handlePinDigit(event.key).catch(() => {});
+  if (event.key === "Backspace") handlePinDigit("back").catch(() => {});
+  if (event.key === "Escape" && !$("#lock-cancel").hidden) handlePinDigit("cancel").catch(() => {});
+});
 $("#rail-admin").onclick = () => openAdmin().catch((err) => toast(err.message));
 $("#sidebar-admin").onclick = () => openAdmin().catch((err) => toast(err.message));
 function toggleTheme() {
@@ -2664,7 +3109,7 @@ $("#message-search").addEventListener("input", async () => {
   const q = $("#message-search").value.trim();
   try {
     const data = await api(`/api/chats/${chat.id}/messages?q=${encodeURIComponent(q)}`);
-    state.messages = data.messages;
+    state.messages = visibleMessages(data.messages);
   } catch (err) {
     const cached = (await OfflineStore.get(`messages:${chat.id}`)) || [];
     const needle = q.toLocaleLowerCase("tr-TR");

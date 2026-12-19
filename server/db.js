@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS chats (
   name TEXT,
   created_by TEXT,
   created_at INTEGER NOT NULL,
+  disappearing_seconds INTEGER NOT NULL DEFAULT 0,
   FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
 );
 
@@ -84,6 +85,7 @@ CREATE TABLE IF NOT EXISTS messages (
   reply_to_id TEXT,
   deleted_at INTEGER,
   created_at INTEGER NOT NULL,
+  expires_at INTEGER,
   FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE,
   FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE SET NULL,
   FOREIGN KEY (reply_to_id) REFERENCES messages(id) ON DELETE SET NULL
@@ -155,7 +157,10 @@ ensureColumn("users", "role", "TEXT NOT NULL DEFAULT 'member'");
 ensureColumn("users", "phone", "TEXT NOT NULL DEFAULT ''");
 ensureColumn("messages", "sender_name", "TEXT NOT NULL DEFAULT ''");
 ensureColumn("messages", "client_id", "TEXT");
+ensureColumn("messages", "expires_at", "INTEGER");
+ensureColumn("chats", "disappearing_seconds", "INTEGER NOT NULL DEFAULT 0");
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_sender_client ON messages(sender_id, client_id)");
+db.exec("CREATE INDEX IF NOT EXISTS idx_messages_expires ON messages(expires_at)");
 
 function migrateMessageTypes() {
   const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get();
@@ -178,6 +183,7 @@ function migrateMessageTypes() {
       deleted_at INTEGER,
       created_at INTEGER NOT NULL,
       client_id TEXT,
+      expires_at INTEGER,
       FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE,
       FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE SET NULL,
       FOREIGN KEY (reply_to_id) REFERENCES messages_migrated(id) ON DELETE SET NULL
@@ -185,12 +191,13 @@ function migrateMessageTypes() {
     INSERT INTO messages_migrated (
       id, chat_id, sender_id, sender_name, type, body,
       attachment_path, attachment_name, attachment_mime, attachment_size,
-      reply_to_id, deleted_at, created_at, client_id
+      reply_to_id, deleted_at, created_at, client_id, expires_at
     )
     SELECT
       id, chat_id, sender_id, sender_name, type, body,
       attachment_path, attachment_name, attachment_mime, attachment_size,
-      reply_to_id, deleted_at, created_at, client_id
+      reply_to_id, deleted_at, created_at, client_id,
+      ${columnNames("messages").includes("expires_at") ? "expires_at" : "NULL"}
     FROM messages;
     DROP TABLE messages;
     ALTER TABLE messages_migrated RENAME TO messages;
@@ -201,7 +208,10 @@ function migrateMessageTypes() {
 
 migrateMessageTypes();
 ensureColumn("messages", "client_id", "TEXT");
+ensureColumn("messages", "expires_at", "INTEGER");
+ensureColumn("chats", "disappearing_seconds", "INTEGER NOT NULL DEFAULT 0");
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_sender_client ON messages(sender_id, client_id)");
+db.exec("CREATE INDEX IF NOT EXISTS idx_messages_expires ON messages(expires_at)");
 
 function now() {
   return Date.now();

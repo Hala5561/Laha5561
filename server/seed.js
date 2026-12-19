@@ -1,6 +1,7 @@
 const { v4: uuid } = require("uuid");
 const { db, now } = require("./db");
 const { hashPassword } = require("./auth");
+const { encryptBody } = require("./crypto");
 
 const DEMO_INVITE_CODE = "AILE-SOHBET";
 
@@ -83,7 +84,7 @@ function insertMessage({ chatId, senderId, senderName, body, createdAt, replyToI
   db.prepare(
     `INSERT INTO messages (id, chat_id, sender_id, sender_name, type, body, reply_to_id, created_at)
      VALUES (?, ?, ?, ?, 'text', ?, ?, ?)`
-  ).run(id, chatId, senderId, senderName, body, replyToId || null, createdAt);
+  ).run(id, chatId, senderId, senderName, encryptBody(body), replyToId || null, createdAt);
   const receipt = db.prepare(
     `INSERT INTO message_receipts (message_id, user_id, delivered_at, read_at)
      VALUES (?, ?, ?, ?)`
@@ -169,7 +170,7 @@ function seedIfEmpty() {
     db.prepare(
       `INSERT INTO messages (id, chat_id, sender_id, sender_name, type, body, created_at)
        VALUES (?, ?, ?, ?, 'system', ?, ?)`
-    ).run(uuid(), group, ids.zeynep, names.zeynep, "Zeynep Demir grubu oluşturdu", t0 + 30000);
+    ).run(uuid(), group, ids.zeynep, names.zeynep, encryptBody("Zeynep Demir grubu oluşturdu"), t0 + 30000);
     insertMessage({
       chatId: group,
       senderId: ids.zeynep,

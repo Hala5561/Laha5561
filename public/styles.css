@@ -288,7 +288,7 @@ code {
   font-size: 0.9rem;
   font-weight: 600;
 }
-input, textarea {
+input, textarea, select {
   width: 100%;
   border: 1px solid var(--line);
   background: var(--bg);
@@ -296,7 +296,7 @@ input, textarea {
   padding: 0.8rem 0.9rem;
   outline: none;
 }
-input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input:focus, textarea:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .btn {
   border-radius: 14px;
   padding: 0.8rem 1rem;
@@ -407,7 +407,8 @@ input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px
 .sidebar-profile,
 .sidebar-mobile-only,
 .sidebar-admin { display: none; }
-#sidebar-settings { display: none; }
+#sidebar-settings,
+#sidebar-lock { display: none; }
 .sidebar-admin { white-space: nowrap; }
 .head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.4rem; }
 .icon-btn {
@@ -510,6 +511,7 @@ html[data-wallpaper="yildiz"] .bubble:not(.sticker-wrap):not(.system) {
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.18);
 }
 .chat-pane > .chat-head,
+.chat-pane > .chat-trust-bar,
 .chat-pane > .inline-search,
 .chat-pane > .call-fallback-bar,
 .chat-pane > .typing-bar,
@@ -764,7 +766,17 @@ html[data-wallpaper="yildiz"] .bubble:not(.sticker-wrap):not(.system) {
   border-radius: 12px;
 }
 .member-pick label:hover { background: var(--bg-soft); }
-.invite-row, .member-row { grid-template-columns: 1fr auto; background: var(--bg); }
+.invite-row { grid-template-columns: 1fr auto; background: var(--bg); }
+.member-row {
+  grid-template-columns: 1fr;
+  background: var(--bg);
+  align-items: start;
+}
+.member-row p {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+}
 .invite-code { font-weight: 800; letter-spacing: 0.04em; }
 .status-pill {
   display: inline-block;
@@ -1108,6 +1120,7 @@ html[data-wallpaper="yildiz"] .bubble:not(.sticker-wrap):not(.system) {
 }
 .translation-box small { color: var(--muted); display: block; margin-bottom: 0.15rem; }
 .translation-box select { width: auto; padding: 0.2rem 0.4rem; border-radius: 8px; }
+#disappearing-select { width: 100%; }
 .record-bar {
   display: flex;
   align-items: center;
@@ -1287,7 +1300,8 @@ html[data-wallpaper="yildiz"] .bubble:not(.sticker-wrap):not(.system) {
   .sidebar-profile { display: grid; }
   .sidebar-mobile-only,
   .sidebar-admin,
-  #sidebar-settings { display: inline-flex; align-items: center; gap: 0.25rem; }
+  #sidebar-settings,
+  #sidebar-lock { display: inline-flex; align-items: center; gap: 0.25rem; }
   .head-actions { width: 100%; justify-content: flex-start; }
   .head-actions .icon-btn { min-height: 40px; }
   #sidebar-settings { background: var(--accent); color: white; }
@@ -1317,4 +1331,95 @@ html[data-wallpaper="yildiz"] .bubble:not(.sticker-wrap):not(.system) {
   .send-btn { padding: 0.7rem 0.7rem; margin-left: auto; }
   .install-banner, .notify-banner { flex-wrap: wrap; }
   .offline-banner { font-size: 0.8rem; padding: 0.5rem 0.7rem; }
+  .lock-card { width: min(100%, 360px); padding: 1.1rem 0.9rem 1.2rem; }
+  .lock-keypad button { min-height: 52px; font-size: 1.2rem; }
+  .chat-trust-bar { padding: 0.4rem 0.6rem; }
 }
+
+.chat-trust-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 1rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-soft);
+}
+.trust-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: 999px;
+  padding: 0.18rem 0.55rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--accent-2);
+  background: var(--accent-soft);
+}
+.settings-hint { margin: 0; color: var(--muted); font-size: 0.85rem; }
+.pin-grid, .settings-section label, .modal-body > label {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.pin-grid { display: grid; gap: 0.55rem; }
+.file-pick-row {
+  display: grid;
+  gap: 0.4rem;
+}
+.backup-status { margin: 0; color: var(--muted); font-size: 0.88rem; }
+.lock-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background:
+    radial-gradient(900px 420px at 10% -10%, var(--bg-glow), transparent 55%),
+    var(--bg);
+}
+.lock-card {
+  width: min(100%, 380px);
+  display: grid;
+  gap: 0.7rem;
+  justify-items: center;
+  text-align: center;
+  padding: 1.4rem 1.1rem 1.3rem;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
+}
+.lock-card h2 { margin: 0; }
+.lock-dots {
+  display: flex;
+  gap: 0.7rem;
+  margin: 0.2rem 0 0.3rem;
+}
+.lock-dots i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  background: transparent;
+}
+.lock-dots i.filled { background: var(--accent); }
+.lock-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+  width: 100%;
+}
+.lock-keypad button {
+  min-height: 56px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+.lock-keypad button:hover { background: var(--bg-soft); }
+.chat-item.locked p { color: var(--muted); font-style: italic; }

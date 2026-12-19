@@ -9,6 +9,8 @@ const { Server } = require("socket.io");
 const { v4: uuid } = require("uuid");
 const { db, now, ROOT, UPLOAD_DIR } = require("./db");
 const { seedIfEmpty, DEMO_INVITE_CODE } = require("./seed");
+const { encryptBody, hydrateMessage } = require("./crypto");
+const { exportUserBackup, exportFamilyBackup, importFamilyBackup } = require("./backup");
 const push = require("./push");
 const {
   COOKIE_NAME,
@@ -62,6 +64,11 @@ const STICKER_IDS = new Set([
   "tea", "coffee", "morning", "night", "home",
 ]);
 const CALL_RING_MS = Number(process.env.CALL_RING_MS) > 0 ? Number(process.env.CALL_RING_MS) : 45 * 1000;
+const DISAPPEARING_OPTIONS = new Set([0, 24 * 60 * 60, 7 * 24 * 60 * 60]);
+const DISAPPEARING_CLEANUP_MS = Number(process.env.DISAPPEARING_CLEANUP_MS) > 0
+  ? Number(process.env.DISAPPEARING_CLEANUP_MS)
+  : 15 * 1000;
+const NOT_EXPIRED_SQL = "(expires_at IS NULL OR expires_at > ?)";
 const TRANSLATE_LANGS = new Set(["tr", "en", "de", "ar", "fr", "ru", "es", "it", "nl"]);
 const translateCache = new Map();
 
@@ -70,7 +77,10 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: false } });
 
 app.disable("x-powered-by");
-app.use(express.json({ limit: "200kb" }));
+app.use((req, res, next) => {
+  if (req.path === "/api/backup/import") return next();
+  express.json({ limit: "2mb" })(req, res, next);
+});
 app.use(cookieParser());
 app.use(express.static(path.join(ROOT, "public"), {
   setHeaders(res, filePath) {
@@ -515,10 +525,14 @@ function receiptState(message) {
   return "sent";
 }
 
+function isExpired(row, stamp = now()) {
+  return Boolean(row?.expires_at && row.expires_at <= stamp);
+}
+
 function replyPreview(replyId) {
   if (!replyId) return null;
-  const row = db.prepare("SELECT * FROM messages WHERE id = ?").get(replyId);
-  if (!row) return null;
+  const row = hydrateMessage(db.prepare("SELECT * FROM messages WHERE id = ?").get(replyId));
+  if (!row || isExpired(row)) return null;
   return {
     id: row.id,
     senderName: row.sender_name || "Ayrılan üye",
@@ -528,7 +542,8 @@ function replyPreview(replyId) {
   };
 }
 
-function publicMessage(row) {
+function publicMessage(input) {
+  const row = hydrateMessage(input);
   const deleted = Boolean(row.deleted_at);
   return {
     id: row.id,
@@ -548,6 +563,7 @@ function publicMessage(row) {
         },
     replyTo: replyPreview(row.reply_to_id),
     createdAt: row.created_at,
+    expiresAt: row.expires_at || null,
     receipt: row.type === "system" || row.type === "call" ? null : receiptState(row),
     stickerId: !deleted && row.type === "sticker" ? row.body : null,
     customSticker: !deleted && row.type === "sticker" ? customStickerFromBody(row.body) : null,
@@ -723,9 +739,14 @@ function chatPeer(chat, viewerId) {
 }
 
 function lastMessage(chatId) {
-  return db
-    .prepare("SELECT * FROM messages WHERE chat_id = ? ORDER BY created_at DESC LIMIT 1")
-    .get(chatId);
+  return hydrateMessage(
+    db
+      .prepare(
+        `SELECT * FROM messages WHERE chat_id = ? AND ${NOT_EXPIRED_SQL}
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(chatId, now())
+  );
 }
 
 function unreadCount(chatId, userId, lastReadAt) {
@@ -733,9 +754,22 @@ function unreadCount(chatId, userId, lastReadAt) {
     .prepare(
       `SELECT COUNT(*) AS n FROM messages
        WHERE chat_id = ? AND sender_id != ? AND type != 'system'
-         AND deleted_at IS NULL AND created_at > ?`
+         AND deleted_at IS NULL AND created_at > ? AND ${NOT_EXPIRED_SQL}`
     )
-    .get(chatId, userId, lastReadAt || 0).n;
+    .get(chatId, userId, lastReadAt || 0, now()).n;
+}
+
+function disappearingLabel(seconds) {
+  if (seconds === 24 * 60 * 60) return "24 saat";
+  if (seconds === 7 * 24 * 60 * 60) return "7 gün";
+  return "Kapalı";
+}
+
+function expiresAtForChat(chat, createdAt, type) {
+  if (!chat || type === "system" || type === "call") return null;
+  const seconds = Number(chat.disappearing_seconds) || 0;
+  if (!seconds) return null;
+  return createdAt + seconds * 1000;
 }
 
 function publicChat(chat, viewerId) {
@@ -759,6 +793,7 @@ function publicChat(chat, viewerId) {
     groupName: chat.name,
     createdBy: chat.created_by,
     createdAt: chat.created_at,
+    disappearingSeconds: Number(chat.disappearing_seconds) || 0,
     myRole: member?.role || "member",
     unread: member ? unreadCount(chat.id, viewerId, member.last_read_at) : 0,
     peer,
@@ -845,8 +880,8 @@ function markDeliveredForUser(userId) {
     touched.add(row.message_id);
   }
   for (const messageId of touched) {
-    const message = db.prepare("SELECT * FROM messages WHERE id = ?").get(messageId);
-    if (!message) continue;
+    const message = hydrateMessage(db.prepare("SELECT * FROM messages WHERE id = ?").get(messageId));
+    if (!message || isExpired(message)) continue;
     emitToChat(message.chat_id, "receipt", {
       messageId,
       chatId: message.chat_id,
@@ -867,9 +902,10 @@ function markChatRead(chatId, userId) {
       `SELECT m.id FROM messages m
        LEFT JOIN message_receipts r ON r.message_id = m.id AND r.user_id = ?
        WHERE m.chat_id = ? AND m.sender_id != ? AND m.type != 'system'
-         AND (r.read_at IS NULL OR r.message_id IS NULL)`
+         AND (r.read_at IS NULL OR r.message_id IS NULL)
+         AND (m.expires_at IS NULL OR m.expires_at > ?)`
     )
-    .all(userId, chatId, userId);
+    .all(userId, chatId, userId, stamp);
   const upsert = db.prepare(
     `INSERT INTO message_receipts (message_id, user_id, delivered_at, read_at)
      VALUES (?, ?, ?, ?)
@@ -879,7 +915,8 @@ function markChatRead(chatId, userId) {
   );
   for (const row of unread) {
     upsert.run(row.id, userId, stamp, stamp);
-    const message = db.prepare("SELECT * FROM messages WHERE id = ?").get(row.id);
+    const message = hydrateMessage(db.prepare("SELECT * FROM messages WHERE id = ?").get(row.id));
+    if (!message) continue;
     emitToChat(chatId, "receipt", {
       messageId: row.id,
       chatId,
@@ -906,8 +943,8 @@ function createSystemMessage(chatId, actor, body) {
   db.prepare(
     `INSERT INTO messages (id, chat_id, sender_id, sender_name, type, body, created_at)
      VALUES (?, ?, ?, ?, 'system', ?, ?)`
-  ).run(id, chatId, actor.id, actor.display_name, body, now());
-  return db.prepare("SELECT * FROM messages WHERE id = ?").get(id);
+  ).run(id, chatId, actor.id, actor.display_name, encryptBody(body), now());
+  return hydrateMessage(db.prepare("SELECT * FROM messages WHERE id = ?").get(id));
 }
 
 function createCallMessage(chatId, actor, body) {
@@ -915,11 +952,38 @@ function createCallMessage(chatId, actor, body) {
   db.prepare(
     `INSERT INTO messages (id, chat_id, sender_id, sender_name, type, body, created_at)
      VALUES (?, ?, ?, ?, 'call', ?, ?)`
-  ).run(id, chatId, actor.id, actor.display_name, body, now());
-  const message = db.prepare("SELECT * FROM messages WHERE id = ?").get(id);
+  ).run(id, chatId, actor.id, actor.display_name, encryptBody(body), now());
+  const message = hydrateMessage(db.prepare("SELECT * FROM messages WHERE id = ?").get(id));
   emitToChat(chatId, "message:new", publicMessage(message));
   emitChatRefresh(chatId);
   return message;
+}
+
+function cleanupExpiredMessages() {
+  const stamp = now();
+  const expired = db
+    .prepare("SELECT id, chat_id, attachment_path FROM messages WHERE expires_at IS NOT NULL AND expires_at <= ?")
+    .all(stamp);
+  if (!expired.length) return 0;
+  const touched = new Set();
+  const tx = db.transaction(() => {
+    const del = db.prepare("DELETE FROM messages WHERE id = ?");
+    for (const row of expired) {
+      del.run(row.id);
+      touched.add(row.chat_id);
+    }
+  });
+  tx();
+  for (const row of expired) {
+    if (row.attachment_path) {
+      fs.promises.unlink(path.join(UPLOAD_DIR, path.basename(row.attachment_path))).catch(() => {});
+    }
+  }
+  for (const chatId of touched) {
+    emitToChat(chatId, "messages:expired", { chatId, messageIds: expired.filter((row) => row.chat_id === chatId).map((row) => row.id) });
+    emitChatRefresh(chatId);
+  }
+  return expired.length;
 }
 
 function formatCallDuration(ms) {
@@ -1335,6 +1399,38 @@ app.get("/api/chats/:id", requireAuth, (req, res, next) => {
   }
 });
 
+app.patch("/api/chats/:id/disappearing", requireAuth, (req, res, next) => {
+  try {
+    assertMember(req.params.id, req.user.id);
+    const chat = db.prepare("SELECT * FROM chats WHERE id = ?").get(req.params.id);
+    if (!chat) throw httpError(404, "Sohbet bulunamadı.");
+    const seconds = Number(req.body?.seconds);
+    if (!DISAPPEARING_OPTIONS.has(seconds)) {
+      throw httpError(400, "Kaybolan mesajlar için Kapalı, 24 saat veya 7 gün seçin.");
+    }
+    const previous = Number(chat.disappearing_seconds) || 0;
+    if (previous !== seconds) {
+      db.prepare("UPDATE chats SET disappearing_seconds = ? WHERE id = ?").run(seconds, chat.id);
+      const label = disappearingLabel(seconds);
+      const note = seconds
+        ? `⏱️ Kaybolan mesajlar: ${label}`
+        : "⏱️ Kaybolan mesajlar kapatıldı";
+      const system = createSystemMessage(chat.id, req.user, note);
+      emitToChat(chat.id, "message:new", publicMessage(system));
+      emitToChat(chat.id, "chat:disappearing", {
+        chatId: chat.id,
+        disappearingSeconds: seconds,
+        label,
+      });
+      emitChatRefresh(chat.id);
+    }
+    const updated = db.prepare("SELECT * FROM chats WHERE id = ?").get(chat.id);
+    res.json({ chat: publicChat(updated, req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.post("/api/chats/:id/members", requireAuth, (req, res, next) => {
   try {
     const chat = db.prepare("SELECT * FROM chats WHERE id = ?").get(req.params.id);
@@ -1375,30 +1471,36 @@ app.get("/api/chats/:id/messages", requireAuth, (req, res, next) => {
     const q = String(req.query.q || "").trim();
     const before = Number(req.query.before) || null;
     const limit = Math.min(Number(req.query.limit) || 80, 120);
+    const stamp = now();
     let rows;
     if (q) {
+      const needle = q.toLocaleLowerCase("tr-TR");
       rows = db
         .prepare(
           `SELECT * FROM messages
-           WHERE chat_id = ? AND deleted_at IS NULL AND body LIKE ?
-           ORDER BY created_at DESC LIMIT ?`
+           WHERE chat_id = ? AND deleted_at IS NULL AND ${NOT_EXPIRED_SQL}
+           ORDER BY created_at DESC LIMIT 400`
         )
-        .all(req.params.id, `%${q.replace(/[%_]/g, "")}%`, limit);
+        .all(req.params.id, stamp)
+        .map(hydrateMessage)
+        .filter((row) => String(row.body || "").toLocaleLowerCase("tr-TR").includes(needle))
+        .slice(0, limit);
       rows.reverse();
     } else if (before) {
       rows = db
         .prepare(
-          `SELECT * FROM messages WHERE chat_id = ? AND created_at < ?
+          `SELECT * FROM messages WHERE chat_id = ? AND created_at < ? AND ${NOT_EXPIRED_SQL}
            ORDER BY created_at DESC LIMIT ?`
         )
-        .all(req.params.id, before, limit);
+        .all(req.params.id, before, stamp, limit);
       rows.reverse();
     } else {
       rows = db
         .prepare(
-          `SELECT * FROM messages WHERE chat_id = ? ORDER BY created_at DESC LIMIT ?`
+          `SELECT * FROM messages WHERE chat_id = ? AND ${NOT_EXPIRED_SQL}
+           ORDER BY created_at DESC LIMIT ?`
         )
-        .all(req.params.id, limit);
+        .all(req.params.id, stamp, limit);
       rows.reverse();
     }
     res.json({ messages: rows.map(publicMessage) });
@@ -1425,13 +1527,15 @@ app.post("/api/chats/:id/messages", requireAuth, (req, res, next) => {
     }
     try {
       assertMember(req.params.id, req.user.id);
+      const chat = db.prepare("SELECT * FROM chats WHERE id = ?").get(req.params.id);
+      if (!chat) throw httpError(404, "Sohbet bulunamadı.");
       const stickerId = String(req.body.stickerId || "").trim();
       const body = String(req.body.body || "").trim();
       const replyToId = req.body.replyToId ? String(req.body.replyToId) : null;
       const clientId = String(req.body.clientId || "").trim().slice(0, 80) || null;
       if (clientId) {
-        const existing = db.prepare("SELECT * FROM messages WHERE sender_id = ? AND client_id = ?").get(req.user.id, clientId);
-        if (existing) {
+        const existing = hydrateMessage(db.prepare("SELECT * FROM messages WHERE sender_id = ? AND client_id = ?").get(req.user.id, clientId));
+        if (existing && !isExpired(existing)) {
           res.json({ message: publicMessage(existing) });
           return;
         }
@@ -1441,7 +1545,7 @@ app.post("/api/chats/:id/messages", requireAuth, (req, res, next) => {
       if (stickerId && !isSupportedStickerId(stickerId)) throw httpError(400, "Bu sticker desteklenmiyor.");
       if (replyToId) {
         const reply = db.prepare("SELECT * FROM messages WHERE id = ? AND chat_id = ?").get(replyToId, req.params.id);
-        if (!reply) throw httpError(400, "Yanıtlanan mesaj bulunamadı.");
+        if (!reply || isExpired(reply)) throw httpError(400, "Yanıtlanan mesaj bulunamadı.");
       }
       if (req.file) {
         const limitError = uploadLimitError(req.file);
@@ -1462,26 +1566,28 @@ app.post("/api/chats/:id/messages", requireAuth, (req, res, next) => {
 
       const id = uuid();
       const createdAt = now();
+      const expiresAt = expiresAtForChat(chat, createdAt, type);
       db.prepare(
         `INSERT INTO messages (
            id, chat_id, sender_id, sender_name, type, body,
            attachment_path, attachment_name, attachment_mime, attachment_size,
-           reply_to_id, created_at, client_id
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           reply_to_id, created_at, client_id, expires_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         id,
         req.params.id,
         req.user.id,
         req.user.display_name,
         type,
-        storedBody,
+        encryptBody(storedBody),
         req.file ? req.file.filename : null,
         req.file ? path.basename(req.file.originalname).slice(0, 120) : null,
         req.file ? mimeForFile(req.file) : null,
         req.file ? req.file.size : null,
         replyToId,
         createdAt,
-        clientId
+        clientId,
+        expiresAt
       );
       ensureReceiptRows(id, req.params.id, req.user.id);
       for (const userId of memberIds(req.params.id)) {
@@ -1505,8 +1611,8 @@ app.post("/api/chats/:id/messages", requireAuth, (req, res, next) => {
 
 app.delete("/api/messages/:id", requireAuth, (req, res, next) => {
   try {
-    const message = db.prepare("SELECT * FROM messages WHERE id = ?").get(req.params.id);
-    if (!message) throw httpError(404, "Mesaj bulunamadı.");
+    const message = hydrateMessage(db.prepare("SELECT * FROM messages WHERE id = ?").get(req.params.id));
+    if (!message || isExpired(message)) throw httpError(404, "Mesaj bulunamadı.");
     assertMember(message.chat_id, req.user.id);
     if (message.sender_id !== req.user.id) throw httpError(403, "Yalnızca kendi mesajınızı silebilirsiniz.");
     if (message.type === "system" || message.type === "call") throw httpError(400, "Bu mesaj silinemez.");
@@ -1526,7 +1632,7 @@ app.delete("/api/messages/:id", requireAuth, (req, res, next) => {
 function serveChatFile(req, res, next) {
   try {
     const message = db.prepare("SELECT * FROM messages WHERE id = ?").get(req.params.messageId);
-    if (!message || !message.attachment_path || message.deleted_at) throw httpError(404, "Dosya bulunamadı.");
+    if (!message || !message.attachment_path || message.deleted_at || isExpired(message)) throw httpError(404, "Dosya bulunamadı.");
     assertMember(message.chat_id, req.user.id);
     const filePath = path.join(UPLOAD_DIR, path.basename(message.attachment_path));
     if (!filePath.startsWith(UPLOAD_DIR) || !fs.existsSync(filePath)) throw httpError(404, "Dosya bulunamadı.");
@@ -1743,6 +1849,39 @@ app.delete("/api/admin/members/:id", requireAuth, requireAdmin, (req, res, next)
   }
 });
 
+app.get("/api/backup/export", requireAuth, (req, res, next) => {
+  try {
+    const family = String(req.query.scope || "") === "family";
+    if (family && req.user.role !== "admin") {
+      throw httpError(403, "Aile yedeği yalnızca yönetici tarafından indirilebilir.");
+    }
+    const payload = family ? exportFamilyBackup() : exportUserBackup(req.user);
+    const stamp = new Date().toISOString().slice(0, 10);
+    const filename = family ? `sohbet-aile-yedek-${stamp}.json` : `sohbet-yedek-${stamp}.json`;
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.json(payload);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post("/api/backup/import", requireAuth, requireAdmin, express.json({ limit: "40mb" }), (req, res, next) => {
+  try {
+    const stats = importFamilyBackup(req.body || {});
+    for (const chat of db.prepare("SELECT id FROM chats").all()) {
+      emitChatRefresh(chat.id);
+    }
+    res.json({
+      ok: true,
+      message: "Yedek geri yüklendi. Sohbetler ve hesaplar güncellendi.",
+      stats,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.use((err, _req, res, _next) => {
   const status = err.status || 500;
   if (status >= 500) console.error(err);
@@ -1935,6 +2074,15 @@ io.on("connection", (socket) => {
     }
   });
 });
+
+cleanupExpiredMessages();
+setInterval(() => {
+  try {
+    cleanupExpiredMessages();
+  } catch (err) {
+    console.error("Kaybolan mesaj temizliği başarısız:", err.message || err);
+  }
+}, DISAPPEARING_CLEANUP_MS).unref();
 
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`Sohbet hazır: http://127.0.0.1:${PORT}`);
