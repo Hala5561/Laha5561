@@ -188,12 +188,40 @@
     return ART[id] || ART.heart;
   }
 
+  function escapeHtml(value) {
+    return String(value ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+  }
+
+  function renderCustom(sticker) {
+    if (!sticker) return "";
+    const shape = ["round", "square", "heart", "star"].includes(sticker.shape) ? sticker.shape : "round";
+    const animation = ["bounce", "pulse", "shake", "spin", "glow", "rainbow"].includes(sticker.animation)
+      ? sticker.animation
+      : "bounce";
+    const captionPos = sticker.captionPos === "top" ? "top" : "bottom";
+    const from = sticker.bgFrom || "#0f766e";
+    const to = sticker.bgTo || "#115e59";
+    const caption = sticker.caption
+      ? `<span class="sticker-caption ${captionPos}">${escapeHtml(sticker.caption)}</span>`
+      : "";
+    const inner = sticker.imageUrl
+      ? `<img src="${escapeHtml(sticker.imageUrl)}" alt="">`
+      : `<span class="sticker-emoji">${escapeHtml(sticker.emoji || "✨")}</span>`;
+    return `<div class="custom-sticker-wrap anim-${animation}"><div class="custom-sticker shape-${shape}" style="--sticker-from:${escapeHtml(from)};--sticker-to:${escapeHtml(to)}">${inner}</div>${caption}</div>`;
+  }
+
   window.SohbetStickers = {
     categories: CATEGORIES,
     labels: LABELS,
     ids: Object.keys(ART),
     render,
+    renderCustom,
     label(id) {
+      if (String(id || "").startsWith("custom:")) return "Özel çıkartma";
       return LABELS[id] || "Sticker";
     },
   };

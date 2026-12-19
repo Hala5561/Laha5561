@@ -63,6 +63,7 @@
 
   function startRingtone() {
     stopRingtone();
+    if (window.SohbetApp?.state?.sound === false) return;
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
     try {

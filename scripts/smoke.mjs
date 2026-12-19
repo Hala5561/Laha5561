@@ -223,6 +223,84 @@ async function main() {
   assert(stickerUp.res.status === 201, `Sticker gönderilemedi: ${stickerUp.data.error}`);
   assert(stickerUp.data.message.type === "sticker", "Sticker tipi hatalı");
 
+  const unauthStickers = await req("/api/stickers");
+  assert(unauthStickers.res.status === 401, "Özel çıkartma listesi oturum istemeli");
+
+  const emojiStickerForm = new FormData();
+  emojiStickerForm.append("emoji", "🎉");
+  emojiStickerForm.append("bgFrom", "#6d28d9");
+  emojiStickerForm.append("bgTo", "#a78bfa");
+  emojiStickerForm.append("caption", "Aile");
+  emojiStickerForm.append("captionPos", "bottom");
+  emojiStickerForm.append("shape", "heart");
+  emojiStickerForm.append("animation", "pulse");
+  const createdSticker = await req("/api/stickers", {
+    method: "POST",
+    token: admin.token,
+    form: emojiStickerForm,
+  });
+  assert(createdSticker.res.status === 201, `Emoji çıkartması kaydedilemedi: ${createdSticker.data.error}`);
+  assert(createdSticker.data.sticker?.id, "Özel çıkartma kimliği yok");
+  assert(createdSticker.data.sticker.shape === "heart", "Çıkartma şekli kaydedilmedi");
+  assert(createdSticker.data.sticker.animation === "pulse", "Çıkartma animasyonu kaydedilmedi");
+
+  const photoStickerForm = new FormData();
+  photoStickerForm.append("image", new Blob([pngBytes()], { type: "image/png" }), "cikartma.png");
+  photoStickerForm.append("caption", "Foto");
+  photoStickerForm.append("shape", "round");
+  photoStickerForm.append("animation", "bounce");
+  const photoSticker = await req("/api/stickers", {
+    method: "POST",
+    token: admin.token,
+    form: photoStickerForm,
+  });
+  assert(photoSticker.res.status === 201, `Fotoğraf çıkartması kaydedilemedi: ${photoSticker.data.error}`);
+  assert(photoSticker.data.sticker?.imageUrl, "Fotoğraf çıkartması görsel adresi yok");
+  const stickerImage = await fetch(`${BASE}${photoSticker.data.sticker.imageUrl}`, {
+    headers: { Authorization: `Bearer ${registered.data.token}` },
+  });
+  assert(stickerImage.ok, "Alıcı çıkartma görselini okuyamadı");
+
+  const listedStickers = await req("/api/stickers", { token: admin.token });
+  assert(listedStickers.res.ok, "Özel çıkartmalar listelenemedi");
+  assert(listedStickers.data.stickers.some((item) => item.id === createdSticker.data.sticker.id), "Kaydedilen çıkartma listede yok");
+
+  const customSendForm = new FormData();
+  customSendForm.append("stickerId", `custom:${createdSticker.data.sticker.id}`);
+  const customSent = await req(`/api/chats/${direct.data.chat.id}/messages`, {
+    method: "POST",
+    token: admin.token,
+    form: customSendForm,
+  });
+  assert(customSent.res.status === 201, `Özel çıkartma gönderilemedi: ${customSent.data.error}`);
+  assert(customSent.data.message.type === "sticker", "Özel çıkartma mesaj tipi hatalı");
+  assert(customSent.data.message.customSticker?.id === createdSticker.data.sticker.id, "Alıcı için özel çıkartma verisi yok");
+  assert(customSent.data.message.customSticker?.caption === "Aile", "Özel çıkartma yazısı iletilmedi");
+  assert(customSent.data.message.customSticker?.animation === "pulse", "Özel çıkartma animasyonu iletilmedi");
+
+  const inboxCustom = await req(`/api/chats/${direct.data.chat.id}/messages`, {
+    token: registered.data.token,
+  });
+  const receivedCustom = inboxCustom.data.messages.find((msg) => msg.customSticker?.id === createdSticker.data.sticker.id);
+  assert(receivedCustom, "Alıcı özel hareketli çıkartmayı göremedi");
+  assert(receivedCustom.customSticker.shape === "heart", "Alıcı çıkartma şeklini göremedi");
+
+  const stolenDelete = await req(`/api/stickers/${createdSticker.data.sticker.id}`, {
+    method: "DELETE",
+    token: registered.data.token,
+  });
+  assert(stolenDelete.res.status === 403, "Başkasının çıkartması silinememeli");
+
+  const deletedSticker = await req(`/api/stickers/${createdSticker.data.sticker.id}`, {
+    method: "DELETE",
+    token: admin.token,
+  });
+  assert(deletedSticker.res.ok && deletedSticker.data.ok, "Kendi çıkartması silinemedi");
+  const listedAfterDelete = await req("/api/stickers", { token: admin.token });
+  assert(!listedAfterDelete.data.stickers.some((item) => item.id === createdSticker.data.sticker.id), "Silinen çıkartma listede kaldı");
+  const stillRenderable = await req(`/api/stickers/${createdSticker.data.sticker.id}`, { token: registered.data.token });
+  assert(stillRenderable.res.ok && stillRenderable.data.sticker?.caption === "Aile", "Silinen çıkartma eski mesajlarda durmalı");
+
   const chatsAfter = await req("/api/chats", { token: registered.data.token });
   const previewChat = chatsAfter.data.chats.find((chat) => chat.id === direct.data.chat.id);
   assert(previewChat?.lastMessage?.body === "Sticker", "Sohbet listesinde Sticker önizlemesi yok");
@@ -364,6 +442,18 @@ async function main() {
   });
   assert(group.res.status === 201, `Grup oluşturulamadı: ${group.data.error}`);
 
+  const groupCustomForm = new FormData();
+  groupCustomForm.append("stickerId", `custom:${photoSticker.data.sticker.id}`);
+  const groupCustomSent = await req(`/api/chats/${group.data.chat.id}/messages`, {
+    method: "POST",
+    token: admin.token,
+    form: groupCustomForm,
+  });
+  assert(groupCustomSent.res.status === 201, `Grupta özel çıkartma gönderilemedi: ${groupCustomSent.data.error}`);
+  assert(groupCustomSent.data.message.customSticker?.id === photoSticker.data.sticker.id, "Grup mesajında özel çıkartma yok");
+  const groupInbox = await req(`/api/chats/${group.data.chat.id}/messages`, { token: registered.data.token });
+  assert(groupInbox.data.messages.some((msg) => msg.customSticker?.id === photoSticker.data.sticker.id), "Grup üyesi özel çıkartmayı göremedi");
+
   const forbidden = await req("/api/admin/overview", { token: member.token });
   assert(forbidden.res.status === 403, "Üye yönetici paneline girmemeli");
 
@@ -421,6 +511,27 @@ async function main() {
       await page.waitForSelector("#push-toggle", { timeout: 5000 });
       const pushLabel = await page.$eval("#push-toggle", (el) => el.textContent);
       assert(pushLabel.includes("Bildirimleri Aç") || pushLabel.includes("Bildirimleri Kapat"), `${viewport.name} profilinde bildirim düğmesi yok`);
+      await page.click("#modal-close");
+      await page.waitForSelector("#modal-root:empty, #modal-backdrop", { timeout: 3000 }).catch(() => {});
+
+      const settingsSel = viewport.width < 500 ? "#sidebar-settings" : "#rail-settings";
+      await page.waitForSelector(settingsSel, { visible: true, timeout: 5000 });
+      const settingsLabel = await page.$eval(settingsSel, (el) => `${el.textContent} ${el.getAttribute("aria-label") || ""} ${el.getAttribute("title") || ""}`);
+      assert(settingsLabel.includes("Ayarlar"), `${viewport.name} Ayarlar düğmesi yok`);
+      await page.click(settingsSel);
+      await page.waitForSelector(".settings-modal", { timeout: 5000 });
+      const settingsText = await page.$eval(".settings-modal", (el) => el.textContent);
+      for (const needle of ["Görünüm ve Temalar", "Bildirimler ve Titreşim", "Sesli Okuma ve Çeviri", "Hesap ve Uygulama", "Klasik Yeşil", "Okyanus Mavisi", "Koyu Gece (AMOLED)", "Sohbet Arka Planı"]) {
+        assert(settingsText.includes(needle), `${viewport.name} ayarlarda eksik: ${needle}`);
+      }
+      await page.click('[data-theme-id="okyanus"]');
+      await page.waitForFunction(() => document.documentElement.dataset.color === "okyanus", { timeout: 4000 });
+      const storedColor = await page.evaluate(() => localStorage.getItem("sohbet_color"));
+      assert(storedColor === "okyanus", `${viewport.name} tema localStorage'a yazılmadı`);
+      await page.click('[data-wallpaper-id="desen"]');
+      await page.waitForFunction(() => document.documentElement.dataset.wallpaper === "desen", { timeout: 4000 });
+      await page.click("#modal-close");
+
       const bannerText = await page.$eval("#offline-banner", (el) => el.textContent);
       assert(bannerText.includes("İnternet bağlantısı yok"), `${viewport.name} çevrimdışı bandı metni yok`);
       const outboxReady = await page.evaluate(() => typeof window.SohbetApp?.state === "object");
@@ -430,6 +541,22 @@ async function main() {
         return text.includes("flushOutbox") && text.includes("Bekliyor") && text.includes("sohbet-offline");
       });
       assert(sourceHasOutbox, `${viewport.name} çevrimdışı giden kutusu kodu yok`);
+
+      await page.waitForSelector("#chat-list .chat-item", { timeout: 8000 });
+      await page.click("#chat-list .chat-item");
+      await page.waitForSelector("#sticker-btn", { visible: true, timeout: 5000 });
+      await page.click("#sticker-btn");
+      await page.waitForSelector("#sticker-picker:not([hidden]) #sticker-make-btn", { visible: true, timeout: 5000 });
+      const pickerText = await page.$eval("#sticker-picker", (el) => el.textContent);
+      assert(pickerText.includes("Çıkartma Yap"), `${viewport.name} Çıkartma Yap düğmesi yok`);
+      assert(pickerText.includes("Benim Çıkartmalarım"), `${viewport.name} Benim Çıkartmalarım sekmesi yok`);
+      await page.$eval("#sticker-make-btn", (el) => el.click());
+      await page.waitForSelector("#sticker-maker-form", { timeout: 5000 });
+      const makerText = await page.$eval("#sticker-maker-form", (el) => el.textContent);
+      assert(makerText.includes("Çıkartmayı Kaydet"), `${viewport.name} çıkartma kaydet düğmesi yok`);
+      assert(makerText.includes("Yuvarlak") && makerText.includes("Zıpla"), `${viewport.name} çıkartma şekil/animasyon seçenekleri yok`);
+      await page.click("#modal-close");
+
       const swReady = await page.evaluate(async () => {
         if (!("serviceWorker" in navigator)) return false;
         const reg = await navigator.serviceWorker.ready;
