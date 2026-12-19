@@ -25,12 +25,24 @@ seedIfEmpty();
 
 const PORT = Number(process.env.PORT) || 3000;
 const AVATAR_COLORS = ["#0f766e", "#1d4ed8", "#b45309", "#7c3aed", "#be123c", "#0e7490", "#3f6212"];
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
-const ALLOWED_MIME = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/gif",
-  "image/webp",
+const MAX_UPLOAD_BYTES = MAX_VIDEO_BYTES;
+const IMAGE_MIME = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+const VIDEO_MIME = new Set(["video/mp4", "video/webm", "video/quicktime", "video/x-m4v", "video/3gpp"]);
+const AUDIO_MIME = new Set([
+  "audio/webm",
+  "audio/mp4",
+  "audio/mpeg",
+  "audio/ogg",
+  "audio/wav",
+  "audio/aac",
+  "audio/x-m4a",
+  "audio/mp3",
+]);
+const DOC_MIME = new Set([
   "application/pdf",
   "text/plain",
   "application/msword",
@@ -38,6 +50,19 @@ const ALLOWED_MIME = new Set([
   "application/vnd.ms-excel",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 ]);
+const IMAGE_EXT = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp"]);
+const VIDEO_EXT = new Set([".mp4", ".webm", ".mov", ".m4v", ".3gp"]);
+const AUDIO_EXT = new Set([".webm", ".mp4", ".m4a", ".mp3", ".ogg", ".wav", ".aac", ".opus"]);
+const DOC_EXT = new Set([".pdf", ".txt", ".doc", ".docx", ".xls", ".xlsx"]);
+const STICKER_IDS = new Set([
+  "wave", "heart", "hug", "kiss", "love",
+  "laugh", "thumbs-up", "wow", "cry", "ok", "angry",
+  "party", "clap", "cake", "family", "gift",
+  "tea", "coffee", "morning", "night", "home",
+]);
+const CALL_RING_MS = 45 * 1000;
+const TRANSLATE_LANGS = new Set(["tr", "en", "de", "ar", "fr", "ru", "es", "it", "nl"]);
+const translateCache = new Map();
 
 const app = express();
 const server = http.createServer(app);
@@ -46,20 +71,45 @@ const io = new Server(server, { cors: { origin: false } });
 app.disable("x-powered-by");
 app.use(express.json({ limit: "200kb" }));
 app.use(cookieParser());
-app.use(express.static(path.join(ROOT, "public")));
+app.use(express.static(path.join(ROOT, "public"), {
+  setHeaders(res, filePath) {
+    if (filePath.endsWith(".webmanifest")) {
+      res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+    }
+    if (filePath.endsWith(`${path.sep}sw.js`) || filePath.endsWith("/sw.js")) {
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Service-Worker-Allowed", "/");
+    }
+  },
+}));
+
+const diskStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
+  filename: (_req, file, cb) => {
+    const ext = safeExt(file.originalname, file.mimetype);
+    cb(null, `${uuid()}${ext}`);
+  },
+});
+
+const avatarUpload = multer({
+  storage: diskStorage,
+  limits: { fileSize: MAX_PHOTO_BYTES, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (classifyUpload(file) !== "image") {
+      cb(new Error("Avatar için bir görsel seçin."));
+      return;
+    }
+    cb(null, true);
+  },
+});
 
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
-    filename: (_req, file, cb) => {
-      const ext = safeExt(file.originalname, file.mimetype);
-      cb(null, `${uuid()}${ext}`);
-    },
-  }),
-  limits: { fileSize: MAX_FILE_BYTES, files: 1 },
+  storage: diskStorage,
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
   fileFilter: (_req, file, cb) => {
-    if (!ALLOWED_MIME.has(file.mimetype)) {
-      cb(new Error("Bu dosya türü desteklenmiyor."));
+    const kind = classifyUpload(file);
+    if (!kind) {
+      cb(new Error("Bu dosya türü desteklenmiyor. Fotoğraf, video, ses veya belge seçin."));
       return;
     }
     cb(null, true);
@@ -68,20 +118,227 @@ const upload = multer({
 
 const online = new Map();
 const loginAttempts = new Map();
+const calls = new Map();
+const userCall = new Map();
+
+function fileExt(originalName) {
+  return path.extname(String(originalName || "")).toLowerCase();
+}
+
+function classifyUpload(file) {
+  const mime = String(file.mimetype || "").toLowerCase();
+  const ext = fileExt(file.originalname);
+  const name = String(file.originalname || "").toLowerCase();
+  if (IMAGE_MIME.has(mime) || mime.startsWith("image/") || IMAGE_EXT.has(ext)) return "image";
+  if (AUDIO_MIME.has(mime) || mime.startsWith("audio/") || [".m4a", ".mp3", ".ogg", ".wav", ".aac", ".opus"].includes(ext)) {
+    return "audio";
+  }
+  if ((ext === ".webm" || ext === ".mp4") && (name.includes("ses") || name.includes("voice") || name.includes("audio"))) {
+    return "audio";
+  }
+  if (VIDEO_MIME.has(mime) || mime.startsWith("video/") || VIDEO_EXT.has(ext)) return "video";
+  if (DOC_MIME.has(mime) || DOC_EXT.has(ext)) return "file";
+  return null;
+}
 
 function safeExt(originalName, mime) {
-  const fromName = path.extname(String(originalName || "")).toLowerCase();
-  const allowedExt = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".pdf", ".txt", ".doc", ".docx", ".xls", ".xlsx"]);
-  if (allowedExt.has(fromName)) return fromName === ".jpeg" ? ".jpg" : fromName;
+  const fromName = fileExt(originalName);
+  if (IMAGE_EXT.has(fromName) || VIDEO_EXT.has(fromName) || AUDIO_EXT.has(fromName) || DOC_EXT.has(fromName)) {
+    return fromName === ".jpeg" ? ".jpg" : fromName;
+  }
   const byMime = {
     "image/jpeg": ".jpg",
     "image/png": ".png",
     "image/gif": ".gif",
     "image/webp": ".webp",
+    "video/mp4": ".mp4",
+    "video/webm": ".webm",
+    "video/quicktime": ".mov",
+    "video/x-m4v": ".m4v",
+    "video/3gpp": ".3gp",
+    "audio/webm": ".webm",
+    "audio/mp4": ".m4a",
+    "audio/mpeg": ".mp3",
+    "audio/ogg": ".ogg",
+    "audio/wav": ".wav",
+    "audio/aac": ".aac",
     "application/pdf": ".pdf",
     "text/plain": ".txt",
   };
   return byMime[mime] || "";
+}
+
+function uploadLimitError(file) {
+  const kind = classifyUpload(file);
+  if (kind === "image" && file.size > MAX_PHOTO_BYTES) return "Fotoğraf en fazla 10 MB olabilir.";
+  if (kind === "video" && file.size > MAX_VIDEO_BYTES) return "Video en fazla 25 MB olabilir.";
+  if (kind === "audio" && file.size > MAX_AUDIO_BYTES) return "Sesli mesaj en fazla 10 MB olabilir.";
+  if (kind === "file" && file.size > MAX_FILE_BYTES) return "Dosya en fazla 8 MB olabilir.";
+  return null;
+}
+
+function mimeForFile(file) {
+  const kind = classifyUpload(file);
+  const ext = safeExt(file.originalname, file.mimetype);
+  if (kind === "image") {
+    if (IMAGE_MIME.has(file.mimetype)) return file.mimetype;
+    return { ".jpg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp" }[ext] || "image/jpeg";
+  }
+  if (kind === "video") {
+    if (VIDEO_MIME.has(file.mimetype)) return file.mimetype === "video/x-m4v" ? "video/mp4" : file.mimetype;
+    return { ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".m4v": "video/mp4", ".3gp": "video/3gpp" }[ext] || "video/mp4";
+  }
+  if (kind === "audio") {
+    if (AUDIO_MIME.has(file.mimetype) || String(file.mimetype || "").startsWith("audio/")) {
+      return file.mimetype === "audio/mp3" ? "audio/mpeg" : file.mimetype;
+    }
+    return {
+      ".webm": "audio/webm",
+      ".mp4": "audio/mp4",
+      ".m4a": "audio/mp4",
+      ".mp3": "audio/mpeg",
+      ".ogg": "audio/ogg",
+      ".wav": "audio/wav",
+      ".aac": "audio/aac",
+      ".opus": "audio/ogg",
+    }[ext] || "audio/webm";
+  }
+  return file.mimetype || "application/octet-stream";
+}
+
+function normalizeLang(value, fallback) {
+  const lang = String(value || fallback || "").trim().toLowerCase();
+  if (lang === "auto") return "auto";
+  return TRANSLATE_LANGS.has(lang) ? lang : null;
+}
+
+async function fetchJson(url, timeoutMs = 8000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: ctrl.signal,
+      headers: { "User-Agent": "SohbetTranslator/1.0" },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function translateWithGoogle(text, sourceLang, targetLang) {
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sourceLang)}&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(text)}`;
+  const data = await fetchJson(url);
+  const translated = Array.isArray(data?.[0])
+    ? data[0].map((part) => part?.[0] || "").join("").trim()
+    : "";
+  if (!translated) throw new Error("empty google");
+  return {
+    translatedText: translated,
+    detectedSource: data?.[2] || sourceLang,
+    provider: "google",
+  };
+}
+
+async function translateWithMyMemory(text, sourceLang, targetLang) {
+  const source = sourceLang === "auto" ? "autodetect" : sourceLang;
+  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${encodeURIComponent(`${source}|${targetLang}`)}`;
+  const data = await fetchJson(url);
+  const translated = String(data?.responseData?.translatedText || "").trim();
+  if (!translated || data?.responseStatus === 403) throw new Error("empty mymemory");
+  return {
+    translatedText: translated,
+    detectedSource: sourceLang,
+    provider: "mymemory",
+  };
+}
+
+async function translateText(text, sourceLang, targetLang) {
+  const key = `${sourceLang}|${targetLang}|${text}`;
+  if (translateCache.has(key)) return { ...translateCache.get(key), cached: true };
+  let lastError = null;
+  for (const provider of [translateWithGoogle, translateWithMyMemory]) {
+    try {
+      const result = await provider(text, sourceLang, targetLang);
+      translateCache.set(key, result);
+      if (translateCache.size > 300) {
+        const first = translateCache.keys().next().value;
+        translateCache.delete(first);
+      }
+      return { ...result, cached: false };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  const offline = lastError?.name === "AbortError" || /fetch|network|ENOTFOUND|EAI_AGAIN/i.test(String(lastError?.message || lastError));
+  const error = new Error(offline
+    ? "Çeviri servisine ulaşılamadı. İnternet bağlantınızı kontrol edin."
+    : "Çeviri şu anda yapılamadı. Lütfen biraz sonra tekrar deneyin.");
+  error.status = 503;
+  throw error;
+}
+
+function sendMediaFile(req, res, filePath, mime, { downloadName } = {}) {
+  const stat = fs.statSync(filePath);
+  const size = stat.size;
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+  res.setHeader("Content-Type", mime || "application/octet-stream");
+  if (downloadName) {
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`
+    );
+  } else {
+    res.setHeader("Content-Disposition", "inline");
+  }
+
+  const range = req.headers.range;
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+    if (!match) {
+      res.status(416).setHeader("Content-Range", `bytes */${size}`);
+      res.end();
+      return;
+    }
+    let start = match[1] === "" ? null : Number(match[1]);
+    let end = match[2] === "" ? null : Number(match[2]);
+    if (start == null && end == null) {
+      res.status(416).setHeader("Content-Range", `bytes */${size}`);
+      res.end();
+      return;
+    }
+    if (start == null) {
+      const suffix = end;
+      start = Math.max(size - suffix, 0);
+      end = size - 1;
+    } else {
+      if (end == null || end >= size) end = size - 1;
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= size || start > end) {
+      res.status(416).setHeader("Content-Range", `bytes */${size}`);
+      res.end();
+      return;
+    }
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${start}-${end}/${size}`);
+    res.setHeader("Content-Length", String(end - start + 1));
+    if (req.method === "HEAD") {
+      res.end();
+      return;
+    }
+    fs.createReadStream(filePath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.status(200);
+  res.setHeader("Content-Length", String(size));
+  if (req.method === "HEAD") {
+    res.end();
+    return;
+  }
+  fs.createReadStream(filePath).pipe(res);
 }
 
 function httpError(status, message) {
@@ -247,7 +504,8 @@ function publicMessage(row) {
         },
     replyTo: replyPreview(row.reply_to_id),
     createdAt: row.created_at,
-    receipt: row.type === "system" ? null : receiptState(row),
+    receipt: row.type === "system" || row.type === "call" ? null : receiptState(row),
+    stickerId: !deleted && row.type === "sticker" ? row.body : null,
   };
 }
 
@@ -324,9 +582,17 @@ function publicChat(chat, viewerId) {
             ? "Bu mesaj silindi"
             : last.type === "image"
               ? "Fotoğraf"
-              : last.type === "file"
-                ? last.attachment_name || "Dosya"
-                : last.body,
+              : last.type === "video"
+                ? "Video"
+                : last.type === "audio"
+                  ? "🎤 Sesli mesaj"
+                  : last.type === "sticker"
+                  ? "Sticker"
+                  : last.type === "call"
+                    ? last.body || "Arama"
+                    : last.type === "file"
+                      ? last.attachment_name || "Dosya"
+                      : last.body,
           senderName: last.sender_name,
           senderId: last.sender_id,
           createdAt: last.created_at,
@@ -454,6 +720,73 @@ function createSystemMessage(chatId, actor, body) {
      VALUES (?, ?, ?, ?, 'system', ?, ?)`
   ).run(id, chatId, actor.id, actor.display_name, body, now());
   return db.prepare("SELECT * FROM messages WHERE id = ?").get(id);
+}
+
+function createCallMessage(chatId, actor, body) {
+  const id = uuid();
+  db.prepare(
+    `INSERT INTO messages (id, chat_id, sender_id, sender_name, type, body, created_at)
+     VALUES (?, ?, ?, ?, 'call', ?, ?)`
+  ).run(id, chatId, actor.id, actor.display_name, body, now());
+  const message = db.prepare("SELECT * FROM messages WHERE id = ?").get(id);
+  emitToChat(chatId, "message:new", publicMessage(message));
+  emitChatRefresh(chatId);
+  return message;
+}
+
+function formatCallDuration(ms) {
+  const total = Math.max(0, Math.round(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+function callLabel(kind) {
+  return kind === "video" ? "Görüntülü arama" : "Sesli arama";
+}
+
+function emitCall(userId, event, payload) {
+  io.to(`user:${userId}`).emit(event, payload);
+}
+
+function clearCallTimer(call) {
+  if (call?.timer) {
+    clearTimeout(call.timer);
+    call.timer = null;
+  }
+}
+
+function finishCall(call, { status, actor, notify = true } = {}) {
+  if (!call || call.closed) return;
+  call.closed = true;
+  clearCallTimer(call);
+  calls.delete(call.id);
+  if (userCall.get(call.callerId) === call.id) userCall.delete(call.callerId);
+  if (userCall.get(call.calleeId) === call.id) userCall.delete(call.calleeId);
+
+  const durationMs = call.answeredAt ? now() - call.answeredAt : 0;
+  let body = callLabel(call.kind);
+  if (status === "ended") body = `${callLabel(call.kind)} · ${formatCallDuration(durationMs)}`;
+  else if (status === "declined") body = `Reddedilen ${call.kind === "video" ? "görüntülü" : "sesli"} arama`;
+  else if (status === "missed") body = `Cevapsız ${call.kind === "video" ? "görüntülü" : "sesli"} arama`;
+  else if (status === "busy") body = `Meşgul · ${callLabel(call.kind)}`;
+  else if (status === "unavailable") body = `Ulaşılamayan ${call.kind === "video" ? "görüntülü" : "sesli"} arama`;
+  else body = `${callLabel(call.kind)} sonlandı`;
+
+  const author = actor || getUserById(call.callerId);
+  if (author) createCallMessage(call.chatId, author, body);
+
+  if (!notify) return;
+  const payload = { callId: call.id, chatId: call.chatId, status, durationMs, body };
+  emitCall(call.callerId, "call:ended", payload);
+  emitCall(call.calleeId, "call:ended", payload);
+}
+
+function getCallForUser(userId, callId) {
+  const call = calls.get(String(callId || ""));
+  if (!call) return null;
+  if (call.callerId !== userId && call.calleeId !== userId) return null;
+  return call;
 }
 
 function joinUserRooms(socket, userId) {
@@ -654,7 +987,7 @@ app.patch("/api/me", requireAuth, (req, res, next) => {
 });
 
 app.post("/api/me/avatar", requireAuth, (req, res, next) => {
-  upload.single("avatar")(req, res, (err) => {
+  avatarUpload.single("avatar")(req, res, (err) => {
     if (err) return next(httpError(400, err.message || "Avatar yüklenemedi."));
     try {
       if (!req.file) throw httpError(400, "Bir görsel seçin.");
@@ -868,20 +1201,38 @@ app.post("/api/chats/:id/read", requireAuth, (req, res, next) => {
 
 app.post("/api/chats/:id/messages", requireAuth, (req, res, next) => {
   upload.single("file")(req, res, (err) => {
-    if (err) return next(httpError(400, err.message || "Dosya yüklenemedi."));
+    if (err) {
+      const tooBig = err.code === "LIMIT_FILE_SIZE";
+      return next(httpError(400, tooBig ? "Dosya çok büyük. Fotoğraf ve ses 10 MB, video 25 MB sınırındadır." : (err.message || "Dosya yüklenemedi.")));
+    }
     try {
       assertMember(req.params.id, req.user.id);
+      const stickerId = String(req.body.stickerId || "").trim();
       const body = String(req.body.body || "").trim();
       const replyToId = req.body.replyToId ? String(req.body.replyToId) : null;
-      if (!body && !req.file) throw httpError(400, "Mesaj veya dosya gerekli.");
+      if (!body && !req.file && !stickerId) throw httpError(400, "Mesaj veya dosya gerekli.");
       if (body.length > 4000) throw httpError(400, "Mesaj en fazla 4000 karakter olabilir.");
+      if (stickerId && !STICKER_IDS.has(stickerId)) throw httpError(400, "Bu sticker desteklenmiyor.");
       if (replyToId) {
         const reply = db.prepare("SELECT * FROM messages WHERE id = ? AND chat_id = ?").get(replyToId, req.params.id);
         if (!reply) throw httpError(400, "Yanıtlanan mesaj bulunamadı.");
       }
+      if (req.file) {
+        const limitError = uploadLimitError(req.file);
+        if (limitError) {
+          fs.promises.unlink(req.file.path).catch(() => {});
+          throw httpError(400, limitError);
+        }
+      }
 
       let type = "text";
-      if (req.file) type = req.file.mimetype.startsWith("image/") ? "image" : "file";
+      let storedBody = body;
+      if (stickerId) {
+        type = "sticker";
+        storedBody = stickerId;
+      } else if (req.file) {
+        type = classifyUpload(req.file) || "file";
+      }
 
       const id = uuid();
       const createdAt = now();
@@ -897,10 +1248,10 @@ app.post("/api/chats/:id/messages", requireAuth, (req, res, next) => {
         req.user.id,
         req.user.display_name,
         type,
-        body,
+        storedBody,
         req.file ? req.file.filename : null,
         req.file ? path.basename(req.file.originalname).slice(0, 120) : null,
-        req.file ? req.file.mimetype : null,
+        req.file ? mimeForFile(req.file) : null,
         req.file ? req.file.size : null,
         replyToId,
         createdAt
@@ -930,7 +1281,7 @@ app.delete("/api/messages/:id", requireAuth, (req, res, next) => {
     if (!message) throw httpError(404, "Mesaj bulunamadı.");
     assertMember(message.chat_id, req.user.id);
     if (message.sender_id !== req.user.id) throw httpError(403, "Yalnızca kendi mesajınızı silebilirsiniz.");
-    if (message.type === "system") throw httpError(400, "Sistem mesajı silinemez.");
+    if (message.type === "system" || message.type === "call") throw httpError(400, "Bu mesaj silinemez.");
     db.prepare("UPDATE messages SET deleted_at = ?, body = '' WHERE id = ?").run(now(), message.id);
     if (message.attachment_path) {
       fs.promises.unlink(path.join(UPLOAD_DIR, path.basename(message.attachment_path))).catch(() => {});
@@ -944,21 +1295,39 @@ app.delete("/api/messages/:id", requireAuth, (req, res, next) => {
   }
 });
 
-app.get("/api/files/:messageId", requireAuth, (req, res, next) => {
+function serveChatFile(req, res, next) {
   try {
     const message = db.prepare("SELECT * FROM messages WHERE id = ?").get(req.params.messageId);
     if (!message || !message.attachment_path || message.deleted_at) throw httpError(404, "Dosya bulunamadı.");
     assertMember(message.chat_id, req.user.id);
     const filePath = path.join(UPLOAD_DIR, path.basename(message.attachment_path));
     if (!filePath.startsWith(UPLOAD_DIR) || !fs.existsSync(filePath)) throw httpError(404, "Dosya bulunamadı.");
-    if (message.attachment_mime) res.type(message.attachment_mime);
-    if (message.type === "file") {
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename*=UTF-8''${encodeURIComponent(message.attachment_name || "dosya")}`
-      );
+    sendMediaFile(req, res, filePath, message.attachment_mime || "application/octet-stream", {
+      downloadName: message.type === "file" ? (message.attachment_name || "dosya") : null,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+app.get("/api/files/:messageId", requireAuth, serveChatFile);
+app.head("/api/files/:messageId", requireAuth, serveChatFile);
+
+app.post("/api/translate", requireAuth, async (req, res, next) => {
+  try {
+    const text = String(req.body?.text || "").trim();
+    const targetLang = normalizeLang(req.body?.targetLang, "tr");
+    const sourceLang = normalizeLang(req.body?.sourceLang || "auto", "auto");
+    if (!text) throw httpError(400, "Çevrilecek metin gerekli.");
+    if (text.length > 4000) throw httpError(400, "Metin en fazla 4000 karakter olabilir.");
+    if (!targetLang || targetLang === "auto") throw httpError(400, "Geçerli bir hedef dil seçin.");
+    if (!sourceLang) throw httpError(400, "Geçerli bir kaynak dil seçin.");
+    if (sourceLang !== "auto" && sourceLang === targetLang) {
+      res.json({ translatedText: text, targetLang, sourceLang, detectedSource: sourceLang, provider: "same", cached: false });
+      return;
     }
-    res.sendFile(filePath);
+    const result = await translateText(text, sourceLang, targetLang);
+    res.json({ ...result, targetLang, sourceLang });
   } catch (err) {
     next(err);
   }
@@ -1078,11 +1447,13 @@ io.on("connection", (socket) => {
   socket.on("typing", (payload = {}) => {
     const chatId = String(payload.chatId || "");
     if (!chatId || !membership(chatId, userId)) return;
+    const kind = payload.kind === "recording" ? "recording" : "typing";
     socket.to(`chat:${chatId}`).emit("typing", {
       chatId,
       userId,
       displayName: socket.user.display_name,
       isTyping: Boolean(payload.isTyping),
+      kind,
     });
   });
 
@@ -1090,6 +1461,100 @@ io.on("connection", (socket) => {
     const chatId = String(payload.chatId || "");
     if (!chatId || !membership(chatId, userId)) return;
     markChatRead(chatId, userId);
+  });
+
+  socket.on("call:invite", (payload = {}) => {
+    const chatId = String(payload.chatId || "");
+    const callId = String(payload.callId || uuid());
+    const kind = payload.kind === "video" ? "video" : "audio";
+    const chat = db.prepare("SELECT * FROM chats WHERE id = ?").get(chatId);
+    if (!chat || chat.type !== "direct" || !membership(chatId, userId)) {
+      socket.emit("call:ended", { callId, status: "failed", reason: "Bu sohbette arama yapılamaz." });
+      return;
+    }
+    const peerId = memberIds(chatId).find((id) => id !== userId);
+    if (!peerId) {
+      socket.emit("call:ended", { callId, status: "failed", reason: "Kişi bulunamadı." });
+      return;
+    }
+    if (userCall.has(userId)) {
+      socket.emit("call:ended", { callId, status: "busy", reason: "Zaten bir aramadasınız." });
+      return;
+    }
+    if (!isOnline(peerId)) {
+      socket.emit("call:ended", { callId, chatId, status: "unavailable", reason: "Kişi çevrimdışı. Arama yapılamadı." });
+      return;
+    }
+    if (userCall.has(peerId)) {
+      socket.emit("call:ended", { callId, chatId, status: "busy", reason: "Kişi şu anda başka bir aramada." });
+      emitCall(peerId, "call:busy-notice", { callId, from: publicUser(socket.user) });
+      return;
+    }
+    const call = {
+      id: callId,
+      chatId,
+      kind,
+      callerId: userId,
+      calleeId: peerId,
+      status: "ringing",
+      createdAt: now(),
+      answeredAt: null,
+      timer: null,
+      closed: false,
+    };
+    calls.set(callId, call);
+    userCall.set(userId, callId);
+    userCall.set(peerId, callId);
+    call.timer = setTimeout(() => finishCall(call, { status: "missed" }), CALL_RING_MS);
+    socket.emit("call:ringing", { callId, chatId, kind, peerId });
+    emitCall(peerId, "call:incoming", {
+      callId,
+      chatId,
+      kind,
+      from: publicUser(getUserById(userId), { online: true }),
+    });
+  });
+
+  socket.on("call:accept", (payload = {}) => {
+    const call = getCallForUser(userId, payload.callId);
+    if (!call || call.calleeId !== userId || call.status !== "ringing") return;
+    call.status = "active";
+    call.answeredAt = now();
+    clearCallTimer(call);
+    emitCall(call.callerId, "call:accepted", { callId: call.id, chatId: call.chatId, kind: call.kind });
+    socket.emit("call:accepted", { callId: call.id, chatId: call.chatId, kind: call.kind });
+  });
+
+  socket.on("call:decline", (payload = {}) => {
+    const call = getCallForUser(userId, payload.callId);
+    if (!call || call.status !== "ringing") return;
+    finishCall(call, { status: "declined", actor: socket.user });
+  });
+
+  socket.on("call:offer", (payload = {}) => {
+    const call = getCallForUser(userId, payload.callId);
+    if (!call || call.callerId !== userId) return;
+    emitCall(call.calleeId, "call:offer", { callId: call.id, sdp: payload.sdp });
+  });
+
+  socket.on("call:answer", (payload = {}) => {
+    const call = getCallForUser(userId, payload.callId);
+    if (!call || call.calleeId !== userId) return;
+    emitCall(call.callerId, "call:answer", { callId: call.id, sdp: payload.sdp });
+  });
+
+  socket.on("call:ice", (payload = {}) => {
+    const call = getCallForUser(userId, payload.callId);
+    if (!call) return;
+    const target = call.callerId === userId ? call.calleeId : call.callerId;
+    emitCall(target, "call:ice", { callId: call.id, candidate: payload.candidate });
+  });
+
+  socket.on("call:hangup", (payload = {}) => {
+    const call = getCallForUser(userId, payload.callId);
+    if (!call) return;
+    const status = call.status === "active" ? "ended" : (call.callerId === userId ? "missed" : "declined");
+    finishCall(call, { status, actor: socket.user });
   });
 
   socket.on("disconnect", () => {
@@ -1101,6 +1566,21 @@ io.on("connection", (socket) => {
     if (!isOnline(userId)) {
       db.prepare("UPDATE users SET last_seen = ? WHERE id = ?").run(now(), userId);
       broadcastPresence(userId);
+      const chats = db.prepare("SELECT chat_id FROM chat_members WHERE user_id = ?").all(userId);
+      for (const row of chats) {
+        socket.to(`chat:${row.chat_id}`).emit("typing", {
+          chatId: row.chat_id,
+          userId,
+          displayName: socket.user.display_name,
+          isTyping: false,
+          kind: "typing",
+        });
+      }
+      const callId = userCall.get(userId);
+      if (callId) {
+        const call = calls.get(callId);
+        if (call) finishCall(call, { status: call.status === "active" ? "ended" : "missed", actor: socket.user });
+      }
     }
   });
 });

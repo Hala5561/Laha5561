@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS messages (
   chat_id TEXT NOT NULL,
   sender_id TEXT,
   sender_name TEXT NOT NULL DEFAULT '',
-  type TEXT NOT NULL CHECK (type IN ('text', 'image', 'file', 'system')),
+  type TEXT NOT NULL CHECK (type IN ('text', 'image', 'video', 'audio', 'file', 'sticker', 'call', 'system')),
   body TEXT NOT NULL DEFAULT '',
   attachment_path TEXT,
   attachment_name TEXT,
@@ -117,6 +117,49 @@ function ensureColumn(table, name, definition) {
 
 ensureColumn("users", "role", "TEXT NOT NULL DEFAULT 'member'");
 ensureColumn("messages", "sender_name", "TEXT NOT NULL DEFAULT ''");
+
+function migrateMessageTypes() {
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get();
+  const sql = row?.sql || "";
+  if (sql.includes("'video'") && sql.includes("'sticker'") && sql.includes("'call'") && sql.includes("'audio'")) return;
+  db.pragma("foreign_keys = OFF");
+  db.exec(`
+    CREATE TABLE messages_migrated (
+      id TEXT PRIMARY KEY,
+      chat_id TEXT NOT NULL,
+      sender_id TEXT,
+      sender_name TEXT NOT NULL DEFAULT '',
+      type TEXT NOT NULL CHECK (type IN ('text', 'image', 'video', 'audio', 'file', 'sticker', 'call', 'system')),
+      body TEXT NOT NULL DEFAULT '',
+      attachment_path TEXT,
+      attachment_name TEXT,
+      attachment_mime TEXT,
+      attachment_size INTEGER,
+      reply_to_id TEXT,
+      deleted_at INTEGER,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE CASCADE,
+      FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE SET NULL,
+      FOREIGN KEY (reply_to_id) REFERENCES messages_migrated(id) ON DELETE SET NULL
+    );
+    INSERT INTO messages_migrated (
+      id, chat_id, sender_id, sender_name, type, body,
+      attachment_path, attachment_name, attachment_mime, attachment_size,
+      reply_to_id, deleted_at, created_at
+    )
+    SELECT
+      id, chat_id, sender_id, sender_name, type, body,
+      attachment_path, attachment_name, attachment_mime, attachment_size,
+      reply_to_id, deleted_at, created_at
+    FROM messages;
+    DROP TABLE messages;
+    ALTER TABLE messages_migrated RENAME TO messages;
+    CREATE INDEX IF NOT EXISTS idx_messages_chat_created ON messages(chat_id, created_at);
+  `);
+  db.pragma("foreign_keys = ON");
+}
+
+migrateMessageTypes();
 
 function now() {
   return Date.now();
