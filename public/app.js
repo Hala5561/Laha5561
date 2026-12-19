@@ -258,6 +258,32 @@ function isNetworkFailure(err) {
   return err?.name === "TypeError" || /failed to fetch|networkerror|load failed|offline|internet/i.test(text);
 }
 
+function sanitizePhone(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  const plus = raw.startsWith("+") ? "+" : "";
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length < 10 || digits.length > 15) return "";
+  return `${plus}${digits}`;
+}
+
+function telHref(phone) {
+  const sanitized = sanitizePhone(phone);
+  return sanitized ? `tel:${sanitized}` : "";
+}
+
+function peerPhone(chat = activeChat()) {
+  return sanitizePhone(chat?.peer?.phone || "");
+}
+
+function isMissedCallMessage(msg) {
+  return msg?.type === "call" && /Cevapsız/.test(String(msg.body || ""));
+}
+
+function missedCallKind(msg) {
+  return /görüntülü/i.test(String(msg?.body || "")) ? "video" : "audio";
+}
+
 const OfflineStore = (() => {
   const DB_NAME = "sohbet-offline";
   const DB_VERSION = 1;
@@ -405,6 +431,56 @@ function updateOfflineUi() {
   state.offline = navigator.onLine === false;
   const banner = $("#offline-banner");
   if (banner) banner.hidden = !state.offline;
+  updateCallFallbackUi();
+}
+
+function updateCallFallbackUi() {
+  const chat = activeChat();
+  const phone = peerPhone(chat);
+  const tel = telHref(phone);
+  const pstn = $("#pstn-call-btn");
+  if (pstn) {
+    const show = Boolean(chat && chat.type === "direct" && tel);
+    pstn.hidden = !show;
+    pstn.classList.toggle("prominent", Boolean(show && (state.offline || chat?.peer?.online === false)));
+    pstn.onclick = () => {
+      if (tel) window.location.href = tel;
+    };
+  }
+  const bar = $("#call-fallback-bar");
+  if (!bar) return;
+  const localOffline = state.offline || navigator.onLine === false;
+  const peerOffline = Boolean(chat?.type === "direct" && chat.peer && chat.peer.online === false);
+  if (!chat || chat.type !== "direct" || (!localOffline && !peerOffline)) {
+    bar.hidden = true;
+    bar.innerHTML = "";
+    return;
+  }
+  bar.hidden = false;
+  if (tel) {
+    const note = localOffline
+      ? "İnternet yok. Uygulama içi arama yapılamaz."
+      : "Kişi çevrimdışı. Bildirimle uyandırabilir veya normal hattan arayabilirsiniz.";
+    bar.innerHTML = `<span>${note}</span><a class="btn primary" id="fallback-tel-btn" href="${tel}">Normal Hattan Ara</a>`;
+    return;
+  }
+  bar.innerHTML = `<span>${localOffline
+    ? "Uygulama içi arama için internet gerekli. Bu kişinin telefon numarası yok; Profil veya Ayarlar’dan eklenebilir."
+    : "Kişi çevrimdışı. Telefon numarası kayıtlı değil; Profil veya Ayarlar’dan eklenebilir."}</span>`;
+}
+
+function promptOfflineCall(kind) {
+  const chat = activeChat();
+  const tel = telHref(chat?.peer?.phone);
+  const kindLabel = kind === "video" ? "görüntülü" : "sesli";
+  openModal("İnternet gerekli", `
+    <div class="offline-call-prompt">
+      <p>Uygulama içi ${kindLabel} arama için internet bağlantısı gerekli.</p>
+      ${tel
+        ? `<a class="btn primary" id="offline-tel-btn" href="${tel}">Normal Hattan Ara</a>`
+        : `<p>Bu kişinin telefon numarası kayıtlı değil. Aile üyesi Profil veya Ayarlar’dan Telefon Numarası ekleyebilir.</p>`}
+    </div>
+  `);
 }
 
 function reportAppState() {
@@ -423,6 +499,7 @@ function previewLabel(msg) {
   if (msg.type === "audio") return "🎤 Sesli mesaj";
   if (msg.type === "sticker") return "Sticker";
   if (msg.type === "file") return msg.attachment?.name || "Dosya";
+  if (msg.type === "call") return msg.body || "Arama";
   return msg.body || "";
 }
 
@@ -608,6 +685,7 @@ function renderConversation() {
   $("#chat-status").textContent = chatStatusText(chat);
   const person = chat.peer || { displayName: chat.name, avatarColor: "#0f766e" };
   paintAvatar($("#chat-avatar"), person);
+  updateCallFallbackUi();
 
   const list = $("#message-list");
   let lastDay = "";
@@ -615,8 +693,15 @@ function renderConversation() {
     const day = formatDay(msg.createdAt);
     const chip = day !== lastDay ? `<div class="day-chip">${escapeHtml(day)}</div>` : "";
     lastDay = day;
-    if (msg.type === "system" || msg.type === "call") {
+    if (msg.type === "system") {
       return `${chip}<div class="bubble-row system"><div class="bubble system">${escapeHtml(msg.body)}</div></div>`;
+    }
+    if (msg.type === "call") {
+      const missed = isMissedCallMessage(msg);
+      const callback = missed
+        ? `<button type="button" class="btn primary missed-callback" data-callback-kind="${missedCallKind(msg)}">Geri Ara</button>`
+        : "";
+      return `${chip}<div class="bubble-row system"><div class="bubble system call-log ${missed ? "missed-call-card" : ""}"><span>${escapeHtml(msg.body)}</span>${callback}</div></div>`;
     }
     const mine = msg.senderId === state.user.id;
     const quote = msg.replyTo
@@ -776,6 +861,7 @@ async function openChat(chatId) {
   }
   renderChatList();
   renderConversation();
+  updateCallFallbackUi();
   reportAppState();
 }
 
@@ -1368,6 +1454,11 @@ function openSettings() {
       </section>
       <section class="settings-section">
         <h3>Hesap ve Uygulama</h3>
+        <label>Telefon Numarası
+          <input id="settings-phone" name="phone" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="ör. 05551234567" value="${escapeHtml(state.user.phone || "")}">
+        </label>
+        <p class="settings-hint">İnternet yokken aile üyeleri sizi normal hattan arayabilsin diye kaydedilir.</p>
+        <button type="button" class="btn primary" id="settings-phone-save">Telefonu Kaydet</button>
         <button type="button" class="btn ghost" id="settings-profile">Profili Düzenle</button>
         <button type="button" class="btn ghost" id="settings-install">Uygulamayı Yükle</button>
         <button type="button" class="btn danger" id="settings-logout">Çıkış Yap</button>
@@ -1416,9 +1507,33 @@ function openSettings() {
     state.translateLang = $("#settings-translate-lang").value || "tr";
     persistPref("sohbet_translate_lang", state.translateLang);
   };
+  $("#settings-phone-save").onclick = async () => {
+    try {
+      await saveProfilePhone($("#settings-phone").value);
+      toast("Telefon numarası kaydedildi.");
+      openSettings();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
   $("#settings-profile").onclick = () => openProfile();
   $("#settings-install").onclick = () => promptInstall();
   $("#settings-logout").onclick = () => logout();
+}
+
+async function saveProfilePhone(phone) {
+  const data = await api("/api/me", {
+    method: "PATCH",
+    body: {
+      displayName: state.user.displayName,
+      bio: state.user.bio || "",
+      phone,
+    },
+  });
+  state.user = data.user;
+  await OfflineStore.set("user", state.user);
+  await loadChats().catch(() => {});
+  return data.user;
 }
 
 function openProfile() {
@@ -1434,6 +1549,7 @@ function openProfile() {
       </div>
       <label>Görünen ad<input name="displayName" value="${escapeHtml(state.user.displayName)}" maxlength="40"></label>
       <label>Hakkımda<textarea name="bio" maxlength="140" rows="3">${escapeHtml(state.user.bio || "")}</textarea></label>
+      <label>Telefon Numarası<input name="phone" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="ör. 05551234567" value="${escapeHtml(state.user.phone || "")}"></label>
       <label>Avatar yükle<input name="avatar" type="file" accept="image/*"></label>
       <label class="toggle-row"><input type="checkbox" name="vibrate" ${state.vibrate ? "checked" : ""}> Titreşim</label>
       <label class="toggle-row"><input type="checkbox" name="autoSpeak" ${state.autoSpeak ? "checked" : ""}> Gelen mesajları otomatik sesli oku</label>
@@ -1468,9 +1584,11 @@ function openProfile() {
     try {
       const data = await api("/api/me", {
         method: "PATCH",
-        body: { displayName: form.displayName.value, bio: form.bio.value },
+        body: { displayName: form.displayName.value, bio: form.bio.value, phone: form.phone.value },
       });
       state.user = data.user;
+      await OfflineStore.set("user", state.user);
+      await loadChats().catch(() => {});
       state.vibrate = form.vibrate.checked;
       state.autoSpeak = form.autoSpeak.checked;
       state.translateLang = form.translateLang.value || "tr";
@@ -1502,13 +1620,16 @@ function openChatInfo() {
         <div>
           <strong>${escapeHtml(member.displayName)}</strong>
           <p>@${escapeHtml(member.handle)} · ${member.online ? "Çevrimiçi" : formatLastSeen(member.lastSeen)}</p>
+          ${member.phone ? `<p>${escapeHtml(member.phone)}</p>` : ""}
           ${member.bio ? `<p>${escapeHtml(member.bio)}</p>` : ""}
         </div>
       </div>
     </div>`).join("");
   const canAdd = chat.type === "group" && (chat.myRole === "admin" || state.user.isAdmin);
+  const tel = telHref(chat.peer?.phone);
   openModal(chat.type === "group" ? "Grup Bilgisi" : "Kişi Bilgisi", `
     <div>${members}</div>
+    ${tel ? `<a class="btn primary" href="${tel}">Normal Hattan Ara</a>` : ""}
     ${canAdd ? `<button type="button" class="btn ghost" id="add-member-btn">Üye Ekle</button>` : ""}
   `);
   if (canAdd) {
@@ -2436,6 +2557,9 @@ window.SohbetApp = {
   escapeHtml,
   activeChat,
   stopSpeech,
+  telHref,
+  promptOfflineCall,
+  updateCallFallbackUi,
 };
 
 document.querySelectorAll("[data-auth-tab]").forEach((btn) => {
@@ -2524,6 +2648,11 @@ $("#video-call-btn").onclick = () => {
   stopSpeech();
   window.SohbetCalls?.startCall("video");
 };
+$("#pstn-call-btn").onclick = () => {
+  const tel = telHref(activeChat()?.peer?.phone);
+  if (tel) window.location.href = tel;
+  else toast("Bu kişinin telefon numarası kayıtlı değil.");
+};
 $("#chat-search-btn").onclick = () => {
   const wrap = $("#message-search-wrap");
   wrap.hidden = !wrap.hidden;
@@ -2608,6 +2737,7 @@ $("#message-list").addEventListener("click", async (event) => {
   const hideId = event.target.closest("[data-translate-hide]")?.dataset.translateHide;
   const image = event.target.closest(".inline-image");
   const expand = event.target.closest("[data-video-src]");
+  const callbackKind = event.target.closest("[data-callback-kind]")?.dataset.callbackKind;
   if (speakId) {
     const msg = state.messages.find((item) => item.id === speakId);
     if (msg?.body) speakText(msg.body, msg.id);
@@ -2632,6 +2762,10 @@ $("#message-list").addEventListener("click", async (event) => {
   }
   if (image) openLightbox({ image: image.src });
   if (expand) openLightbox({ video: expand.dataset.videoSrc });
+  if (callbackKind) {
+    stopSpeech();
+    window.SohbetCalls?.startCall(callbackKind === "video" ? "video" : "audio");
+  }
 });
 $("#message-list").addEventListener("change", (event) => {
   const select = event.target.closest("[data-translate-lang]");

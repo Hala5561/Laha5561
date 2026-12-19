@@ -12,6 +12,7 @@ const DEMO_USERS = [
     bio: "Aile yöneticisi. Davet kodlarını buradan yönetirim.",
     color: "#0f766e",
     role: "admin",
+    phone: "05551112233",
   },
   {
     handle: "mehmet",
@@ -20,6 +21,7 @@ const DEMO_USERS = [
     bio: "Toplantıdayım, yazabilirsiniz.",
     color: "#1d4ed8",
     role: "member",
+    phone: "05552223344",
   },
   {
     handle: "zeynep",
@@ -28,6 +30,7 @@ const DEMO_USERS = [
     bio: "Yeni projeler üzerinde çalışıyorum.",
     color: "#b45309",
     role: "member",
+    phone: "05553334455",
   },
   {
     handle: "05551234567",
@@ -36,20 +39,22 @@ const DEMO_USERS = [
     bio: "Telefon numarasıyla giriş örneği.",
     color: "#7c3aed",
     role: "member",
+    phone: "05551234567",
   },
 ];
 
 function insertUser(user, createdAt) {
   const id = uuid();
   db.prepare(
-    `INSERT INTO users (id, handle, display_name, password_hash, bio, avatar_color, role, last_seen, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO users (id, handle, display_name, password_hash, bio, phone, avatar_color, role, last_seen, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     user.handle,
     user.displayName,
     hashPassword(user.password),
     user.bio,
+    user.phone || "",
     user.color,
     user.role || "member",
     createdAt - 1000 * 60 * 18,

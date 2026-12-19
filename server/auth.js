@@ -77,6 +77,7 @@ function publicUser(row, extras = {}) {
     handle: row.handle,
     displayName: row.display_name,
     bio: row.bio || "",
+    phone: row.phone || "",
     avatarUrl: row.avatar_path ? `/api/avatars/${row.id}?v=${row.avatar_path}` : null,
     avatarColor: row.avatar_color,
     role: row.role || "member",

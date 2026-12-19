@@ -1,4 +1,4 @@
-const CACHE = "sohbet-shell-v3";
+const CACHE = "sohbet-shell-v4";
 const PRECACHE = [
   "/",
   "/index.html",
@@ -135,8 +135,9 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const data = event.notification.data || {};
   const conversationId = data.conversationId || "";
+  const callId = data.callId ? String(data.callId) : "";
   const target = conversationId
-    ? `/?chat=${encodeURIComponent(conversationId)}${data.type === "call" ? "&call=1" : ""}`
+    ? `/?chat=${encodeURIComponent(conversationId)}${data.type === "call" ? `&call=${encodeURIComponent(callId || "1")}` : ""}`
     : "/";
 
   event.waitUntil((async () => {
