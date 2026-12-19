@@ -150,12 +150,14 @@
               </button>
               <button type="button" class="icon-btn call-action" id="voice-call-btn" title="Sesli arama" hidden>📞</button>
               <button type="button" class="icon-btn call-action" id="video-call-btn" title="Görüntülü arama" hidden>📹</button>
+              <button type="button" class="icon-btn call-action" id="pstn-call-btn" title="Normal Hattan Ara" aria-label="Normal Hattan Ara" hidden>☎</button>
               <button type="button" class="icon-btn" id="chat-search-btn" title="Sohbette ara" aria-label="Sohbette ara"><span class="desktop-label">Ara</span><span class="mobile-label">⌕</span></button>
               <button type="button" class="icon-btn" id="chat-info-btn" title="Bilgi" aria-label="Bilgi"><span class="desktop-label">Bilgi</span><span class="mobile-label">ℹ</span></button>
             </header>
             <div class="inline-search" id="message-search-wrap" hidden>
               <input id="message-search" type="search" placeholder="Bu sohbette ara" />
             </div>
+            <div id="call-fallback-bar" class="call-fallback-bar" hidden></div>
             <div id="message-list" class="message-list"></div>
             <div id="typing-bar" class="typing-bar" hidden>
               <span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>

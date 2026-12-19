@@ -152,6 +152,7 @@ function ensureColumn(table, name, definition) {
 }
 
 ensureColumn("users", "role", "TEXT NOT NULL DEFAULT 'member'");
+ensureColumn("users", "phone", "TEXT NOT NULL DEFAULT ''");
 ensureColumn("messages", "sender_name", "TEXT NOT NULL DEFAULT ''");
 ensureColumn("messages", "client_id", "TEXT");
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_sender_client ON messages(sender_id, client_id)");

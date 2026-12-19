@@ -511,6 +511,7 @@ html[data-wallpaper="yildiz"] .bubble:not(.sticker-wrap):not(.system) {
 }
 .chat-pane > .chat-head,
 .chat-pane > .inline-search,
+.chat-pane > .call-fallback-bar,
 .chat-pane > .typing-bar,
 .chat-pane > .reply-bar,
 .chat-pane > .attach-preview,
@@ -582,6 +583,47 @@ html[data-wallpaper="yildiz"] .bubble:not(.sticker-wrap):not(.system) {
   max-width: 100%;
 }
 .bubble-row.system { justify-content: center; }
+.bubble.system.call-log {
+  display: grid;
+  gap: 0.45rem;
+  justify-items: center;
+}
+.missed-call-card {
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 0.7rem 0.9rem;
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  min-width: min(100%, 240px);
+}
+.missed-callback { min-height: 40px; }
+.call-fallback-bar {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 0.55rem 0.9rem;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--line);
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+.call-fallback-bar span { flex: 1; min-width: 0; }
+.call-fallback-bar .btn { white-space: nowrap; }
+#pstn-call-btn.prominent {
+  background: var(--accent);
+  color: white;
+}
+.settings-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.offline-call-prompt { display: grid; gap: 0.8rem; }
+.offline-call-prompt p { margin: 0; }
 .sender-name { font-size: 0.75rem; font-weight: 800; color: var(--accent-2); margin-bottom: 0.15rem; }
 .quote {
   border-left: 3px solid var(--accent);
@@ -1121,6 +1163,12 @@ html[data-wallpaper="yildiz"] .bubble:not(.sticker-wrap):not(.system) {
 }
 .call-btn.accept { background: #0f766e; }
 .call-btn.decline, .call-btn.hang { background: #b42318; }
+.call-btn.tel {
+  background: #0f766e;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
 .remote-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
 .local-video {
   position: absolute;
@@ -1257,13 +1305,15 @@ html[data-wallpaper="yildiz"] .bubble:not(.sticker-wrap):not(.system) {
   .back-btn { display: inline-flex; }
   .bubble { max-width: 86%; }
   .demo-grid { grid-template-columns: 1fr; }
-  .chat-head { gap: 0.3rem; padding: 0.55rem 0.5rem; }
-  .chat-head .icon-btn { padding: 0.4rem 0.45rem; flex: 0 0 auto; }
-  .chat-peer { min-width: 0; overflow: hidden; }
-  .chat-peer strong, .chat-peer small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 28vw; }
+  .chat-head { gap: 0.35rem; padding: 0.55rem 0.5rem; flex-wrap: wrap; }
+  .chat-head .icon-btn { padding: 0.45rem 0.5rem; flex: 0 0 auto; min-width: 40px; min-height: 40px; }
+  .chat-peer { min-width: 0; overflow: hidden; flex: 1 1 calc(100% - 52px); }
+  .chat-peer strong, .chat-peer small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 62vw; }
   .desktop-label { display: none; }
   .mobile-label { display: inline; }
-  .call-action { min-width: 38px; }
+  .call-action { min-width: 40px; }
+  .call-fallback-bar { font-size: 0.8rem; padding: 0.5rem 0.7rem; }
+  .missed-call-card { width: min(100%, 280px); }
   .send-btn { padding: 0.7rem 0.7rem; margin-left: auto; }
   .install-banner, .notify-banner { flex-wrap: wrap; }
   .offline-banner { font-size: 0.8rem; padding: 0.5rem 0.7rem; }

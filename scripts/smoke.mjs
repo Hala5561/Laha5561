@@ -49,6 +49,25 @@ async function main() {
   const member = await login("mehmet");
   assert(admin.user.isAdmin, "ayse yönetici olmalı");
 
+  const badPhone = await req("/api/me", {
+    method: "PATCH",
+    token: admin.token,
+    body: { displayName: admin.user.displayName, bio: admin.user.bio, phone: "123" },
+  });
+  assert(badPhone.res.status === 400, "Geçersiz telefon reddedilmeli");
+  const savedPhone = await req("/api/me", {
+    method: "PATCH",
+    token: member.token,
+    body: { displayName: member.user.displayName, bio: member.user.bio, phone: "0555 222 33 44" },
+  });
+  assert(savedPhone.res.ok, `Telefon kaydedilemedi: ${savedPhone.data.error}`);
+  assert(savedPhone.data.user.phone === "05552223344", "Telefon numarası normalize edilmedi");
+  const meAfterPhone = await req("/api/me", { token: member.token });
+  assert(meAfterPhone.data.user.phone === "05552223344", "Kaydedilen telefon okunamadı");
+  const adminChatsForPhone = await req("/api/chats", { token: admin.token });
+  const mehmetChat = adminChatsForPhone.data.chats.find((chat) => chat.peer?.handle === "mehmet");
+  assert(mehmetChat?.peer?.phone === "05552223344", "Sohbet önbelleği için kişi telefonu yok");
+
   const noInvite = await req("/api/auth/register", {
     method: "POST",
     body: {
@@ -332,6 +351,7 @@ async function main() {
   assert(swText.includes("addEventListener(\"push\""), "Service worker push dinleyicisi yok");
   assert(swText.includes("notificationclick"), "Service worker notificationclick yok");
   assert(swText.includes("/?chat="), "Bildirim tıklanınca sohbet derin bağlantısı yok");
+  assert(swText.includes("data.callId"), "Arama bildirimi callId derin bağlantısı yok");
 
   const unauthKey = await req("/api/push/public-key");
   assert(unauthKey.res.status === 401, "VAPID açık anahtar oturum istemeli");
@@ -430,6 +450,165 @@ async function main() {
   });
   rmSync(mediaDir, { recursive: true, force: true });
 
+  const ringMs = Number(process.env.CALL_RING_MS) > 0 ? Number(process.env.CALL_RING_MS) : 45000;
+
+  function waitFor(socket, event, timeoutMs = 8000) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`${event} zaman aşımı`)), timeoutMs);
+      socket.once(event, (payload) => {
+        clearTimeout(timer);
+        resolve(payload);
+      });
+    });
+  }
+
+  await new Promise((resolve, reject) => {
+    const caller = io(BASE, { auth: { token: admin.token } });
+    const timer = setTimeout(() => {
+      caller.close();
+      reject(new Error("Çevrimdışı bekleyen arama zaman aşımı"));
+    }, 12000);
+    const fail = (err) => {
+      clearTimeout(timer);
+      caller.close();
+      reject(err);
+    };
+    caller.on("connect_error", fail);
+    caller.on("connect", async () => {
+      try {
+        const callId = `offline-${Date.now()}`;
+        const ringingWait = waitFor(caller, "call:ringing");
+        caller.emit("call:invite", { chatId: direct.data.chat.id, kind: "audio", callId });
+        const ringing = await ringingWait;
+        assert(ringing.callId === callId, "Çevrimdışı arama ringing sinyali yok");
+        assert(ringing.offline === true, "Çevrimdışı arama offline bayrağı yok");
+
+        const callee = io(BASE, { auth: { token: registered.data.token } });
+        callee.on("connect_error", fail);
+        const incoming = await waitFor(callee, "call:incoming");
+        assert(incoming.callId === callId && incoming.kind === "audio", "Geç bağlanan alıcı bekleyen aramayı almadı");
+        const acceptedWait = waitFor(caller, "call:accepted");
+        callee.emit("call:accept", { callId });
+        const accepted = await acceptedWait;
+        caller.emit("call:offer", { callId: accepted.callId, sdp: { type: "offer", sdp: "v=0" } });
+        const offer = await waitFor(callee, "call:offer");
+        assert(offer.sdp?.type === "offer", "Geç bağlanan aramada offer iletilmedi");
+        callee.emit("call:answer", { callId, sdp: { type: "answer", sdp: "v=0" } });
+        const answer = await waitFor(caller, "call:answer");
+        assert(answer.sdp?.type === "answer", "Geç bağlanan aramada answer iletilmedi");
+        callee.emit("call:hangup", { callId });
+        await waitFor(caller, "call:ended");
+        callee.close();
+        caller.close();
+        clearTimeout(timer);
+        resolve();
+      } catch (err) {
+        fail(err);
+      }
+    });
+  });
+
+  await new Promise((resolve, reject) => {
+    const caller = io(BASE, { auth: { token: admin.token } });
+    const timer = setTimeout(() => {
+      caller.close();
+      reject(new Error("Çevrimdışı arama iptali zaman aşımı"));
+    }, 8000);
+    const fail = (err) => {
+      clearTimeout(timer);
+      caller.close();
+      reject(err);
+    };
+    caller.on("connect_error", fail);
+    caller.on("connect", async () => {
+      try {
+        const callId = `cancel-${Date.now()}`;
+        const ringingWait = waitFor(caller, "call:ringing");
+        caller.emit("call:invite", { chatId: direct.data.chat.id, kind: "video", callId });
+        const ringing = await ringingWait;
+        assert(ringing.offline === true, "İptal öncesi çevrimdışı ringing yok");
+        const endedWait = waitFor(caller, "call:ended");
+        caller.emit("call:hangup", { callId });
+        const ended = await endedWait;
+        assert(ended.status === "missed", "İptal edilen çevrimdışı arama missed olmalı");
+        caller.close();
+        clearTimeout(timer);
+        resolve();
+      } catch (err) {
+        fail(err);
+      }
+    });
+  });
+
+  const afterCancel = await req(`/api/chats/${direct.data.chat.id}/messages`, { token: admin.token });
+  assert(afterCancel.data.messages.some((msg) => msg.type === "call" && msg.body === "Cevapsız görüntülü arama"), "İptal sonrası cevapsız görüntülü arama kaydı yok");
+
+  await new Promise((resolve, reject) => {
+    const caller = io(BASE, { auth: { token: admin.token } });
+    const timer = setTimeout(() => {
+      caller.close();
+      reject(new Error("Cevapsız arama zaman aşımı testi uzun sürdü"));
+    }, ringMs + 8000);
+    const fail = (err) => {
+      clearTimeout(timer);
+      caller.close();
+      reject(err);
+    };
+    caller.on("connect_error", fail);
+    caller.on("connect", async () => {
+      try {
+        const callId = `timeout-${Date.now()}`;
+        const ringingWait = waitFor(caller, "call:ringing");
+        caller.emit("call:invite", { chatId: direct.data.chat.id, kind: "audio", callId });
+        await ringingWait;
+        const ended = await waitFor(caller, "call:ended", ringMs + 4000);
+        assert(ended.status === "missed", "Zaman aşımı missed olmalı");
+        assert(ended.reason === "Yanıt verilmedi", "Zaman aşımında Yanıt verilmedi yok");
+        caller.close();
+        clearTimeout(timer);
+        resolve();
+      } catch (err) {
+        fail(err);
+      }
+    });
+  });
+
+  const afterTimeout = await req(`/api/chats/${direct.data.chat.id}/messages`, { token: registered.data.token });
+  assert(afterTimeout.data.messages.some((msg) => msg.type === "call" && msg.body === "Cevapsız sesli arama"), "Zaman aşımı sonrası cevapsız sesli arama kaydı yok");
+
+  if (mehmetChat?.id) {
+    await new Promise((resolve, reject) => {
+      const caller = io(BASE, { auth: { token: admin.token } });
+      const timer = setTimeout(() => {
+        caller.close();
+        reject(new Error("Mehmet cevapsız arama kaydı zaman aşımı"));
+      }, 8000);
+      caller.on("connect_error", (err) => {
+        clearTimeout(timer);
+        caller.close();
+        reject(err);
+      });
+      caller.on("connect", async () => {
+        try {
+          const callId = `ui-miss-${Date.now()}`;
+          const ringingWait = waitFor(caller, "call:ringing");
+          caller.emit("call:invite", { chatId: mehmetChat.id, kind: "video", callId });
+          await ringingWait;
+          const endedWait = waitFor(caller, "call:ended");
+          caller.emit("call:hangup", { callId });
+          await endedWait;
+          caller.close();
+          clearTimeout(timer);
+          resolve();
+        } catch (err) {
+          clearTimeout(timer);
+          caller.close();
+          reject(err);
+        }
+      });
+    });
+  }
+
   const inbox = await req(`/api/chats/${direct.data.chat.id}/messages`, {
     token: registered.data.token,
   });
@@ -511,6 +690,10 @@ async function main() {
       await page.waitForSelector("#push-toggle", { timeout: 5000 });
       const pushLabel = await page.$eval("#push-toggle", (el) => el.textContent);
       assert(pushLabel.includes("Bildirimleri Aç") || pushLabel.includes("Bildirimleri Kapat"), `${viewport.name} profilinde bildirim düğmesi yok`);
+      const profilePhone = await page.$("#profile-form input[name=phone]");
+      assert(profilePhone, `${viewport.name} profilinde Telefon Numarası alanı yok`);
+      const profileText = await page.$eval("#profile-form", (el) => el.textContent);
+      assert(profileText.includes("Telefon Numarası"), `${viewport.name} profilinde Telefon Numarası etiketi yok`);
       await page.click("#modal-close");
       await page.waitForSelector("#modal-root:empty, #modal-backdrop", { timeout: 3000 }).catch(() => {});
 
@@ -521,9 +704,11 @@ async function main() {
       await page.click(settingsSel);
       await page.waitForSelector(".settings-modal", { timeout: 5000 });
       const settingsText = await page.$eval(".settings-modal", (el) => el.textContent);
-      for (const needle of ["Görünüm ve Temalar", "Bildirimler ve Titreşim", "Sesli Okuma ve Çeviri", "Hesap ve Uygulama", "Klasik Yeşil", "Okyanus Mavisi", "Koyu Gece (AMOLED)", "Sohbet Arka Planı"]) {
+      for (const needle of ["Görünüm ve Temalar", "Bildirimler ve Titreşim", "Sesli Okuma ve Çeviri", "Hesap ve Uygulama", "Telefon Numarası", "Klasik Yeşil", "Okyanus Mavisi", "Koyu Gece (AMOLED)", "Sohbet Arka Planı"]) {
         assert(settingsText.includes(needle), `${viewport.name} ayarlarda eksik: ${needle}`);
       }
+      const settingsPhone = await page.$("#settings-phone");
+      assert(settingsPhone, `${viewport.name} ayarlarda telefon alanı yok`);
       await page.click('[data-theme-id="okyanus"]');
       await page.waitForFunction(() => document.documentElement.dataset.color === "okyanus", { timeout: 4000 });
       const storedColor = await page.evaluate(() => localStorage.getItem("sohbet_color"));
@@ -543,7 +728,40 @@ async function main() {
       assert(sourceHasOutbox, `${viewport.name} çevrimdışı giden kutusu kodu yok`);
 
       await page.waitForSelector("#chat-list .chat-item", { timeout: 8000 });
-      await page.click("#chat-list .chat-item");
+      const openedMehmet = await page.evaluate(() => {
+        const btn = [...document.querySelectorAll("#chat-list .chat-item")].find((el) => el.textContent.includes("Mehmet"));
+        if (!btn) return false;
+        btn.click();
+        return true;
+      });
+      assert(openedMehmet, `${viewport.name} Mehmet sohbeti yok`);
+      await page.waitForSelector("#voice-call-btn", { visible: true, timeout: 5000 });
+      await page.waitForSelector("#pstn-call-btn:not([hidden])", { timeout: 5000 });
+      const pstnTitle = await page.$eval("#pstn-call-btn", (el) => `${el.title} ${el.getAttribute("aria-label") || ""}`);
+      assert(pstnTitle.includes("Normal Hattan Ara"), `${viewport.name} Normal Hattan Ara düğmesi yok`);
+      const cachedPeerPhone = await page.evaluate(() => {
+        const chats = JSON.parse(localStorage.getItem("sohbet_cache_chats") || "[]");
+        return chats.some((chat) => chat.peer?.handle === "mehmet" && chat.peer?.phone === "05552223344");
+      });
+      assert(cachedPeerPhone, `${viewport.name} telefon localStorage sohbet önbelleğinde yok`);
+      await page.waitForSelector(".missed-call-card .missed-callback", { timeout: 5000 });
+      const missedText = await page.$eval(".missed-call-card", (el) => el.textContent);
+      assert(missedText.includes("Cevapsız") && missedText.includes("Geri Ara"), `${viewport.name} cevapsız arama kartı yok`);
+      const onlineErrors = errors.length;
+      await page.setOfflineMode(true);
+      await page.waitForSelector("#offline-banner:not([hidden])", { timeout: 5000 });
+      await page.waitForSelector("#call-fallback-bar:not([hidden]) #fallback-tel-btn", { timeout: 5000 });
+      const fallbackHref = await page.$eval("#fallback-tel-btn", (el) => el.getAttribute("href"));
+      assert(fallbackHref === "tel:05552223344", `${viewport.name} çevrimdışı tel: bağlantısı hatalı`);
+      await page.click("#voice-call-btn");
+      await page.waitForSelector("#offline-tel-btn", { timeout: 5000 });
+      const promptText = await page.$eval(".offline-call-prompt", (el) => el.textContent);
+      assert(promptText.includes("internet bağlantısı gerekli"), `${viewport.name} çevrimdışı arama uyarısı yok`);
+      const promptHref = await page.$eval("#offline-tel-btn", (el) => el.getAttribute("href"));
+      assert(promptHref === "tel:05552223344", `${viewport.name} çevrimdışı arama tel: düğmesi yok`);
+      await page.click("#modal-close");
+      await page.setOfflineMode(false);
+      await page.waitForSelector("#offline-banner[hidden]", { timeout: 8000 }).catch(() => {});
       await page.waitForSelector("#sticker-btn", { visible: true, timeout: 5000 });
       await page.click("#sticker-btn");
       await page.waitForSelector("#sticker-picker:not([hidden]) #sticker-make-btn", { visible: true, timeout: 5000 });
@@ -563,7 +781,9 @@ async function main() {
         return Boolean(reg?.active || reg?.waiting || reg?.installing);
       });
       assert(swReady, `${viewport.name} service worker hazır değil`);
-      assert(errors.length === 0, `${viewport.name} konsol hataları: ${errors.join(" | ")}`);
+      assert(onlineErrors === 0, `${viewport.name} konsol hataları: ${errors.slice(0, onlineErrors).join(" | ")}`);
+      const lateErrors = errors.slice(onlineErrors).filter((text) => !/failed to fetch|networkerror|net::err_|offline|internet/i.test(text));
+      assert(lateErrors.length === 0, `${viewport.name} konsol hataları: ${lateErrors.join(" | ")}`);
       await context.close();
     }
   } finally {

@@ -61,7 +61,7 @@ const STICKER_IDS = new Set([
   "party", "clap", "cake", "family", "gift",
   "tea", "coffee", "morning", "night", "home",
 ]);
-const CALL_RING_MS = 45 * 1000;
+const CALL_RING_MS = Number(process.env.CALL_RING_MS) > 0 ? Number(process.env.CALL_RING_MS) : 45 * 1000;
 const TRANSLATE_LANGS = new Set(["tr", "en", "de", "ar", "fr", "ru", "es", "it", "nl"]);
 const translateCache = new Map();
 
@@ -138,6 +138,7 @@ const online = new Map();
 const loginAttempts = new Map();
 const calls = new Map();
 const userCall = new Map();
+const pendingCalls = new Map();
 
 function fileExt(originalName) {
   return path.extname(String(originalName || "")).toLowerCase();
@@ -373,6 +374,31 @@ function isValidHandle(handle) {
   if (/^[a-zA-Z0-9._]{3,24}$/.test(handle)) return true;
   if (/^\+?[0-9]{10,15}$/.test(handle)) return true;
   return false;
+}
+
+function normalizePhone(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  const plus = raw.startsWith("+") ? "+" : "";
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length < 10 || digits.length > 15) return null;
+  return `${plus}${digits}`;
+}
+
+function pendingCallKey(callId, userId) {
+  return `${callId}:${userId}`;
+}
+
+function rememberPendingCall(call) {
+  if (!call) return;
+  call.pending = true;
+  pendingCalls.set(pendingCallKey(call.id, call.calleeId), call);
+}
+
+function forgetPendingCall(call) {
+  if (!call) return;
+  call.pending = false;
+  pendingCalls.delete(pendingCallKey(call.id, call.calleeId));
 }
 
 function normalizeInvite(value) {
@@ -637,7 +663,7 @@ function notifyIncomingCall(call, caller) {
           conversationId: call.chatId,
           callId: call.id,
           callKind: call.kind,
-          url: `/?chat=${encodeURIComponent(call.chatId)}&call=1`,
+          url: `/?chat=${encodeURIComponent(call.chatId)}&call=${encodeURIComponent(call.id)}`,
         },
       },
       { TTL: 45, urgency: "high" }
@@ -645,17 +671,30 @@ function notifyIncomingCall(call, caller) {
   });
 }
 
+function ringingPayload(call, extras = {}) {
+  return {
+    callId: call.id,
+    chatId: call.chatId,
+    kind: call.kind,
+    peerId: call.calleeId,
+    offline: Boolean(call.pending) || !isOnline(call.calleeId),
+    ...extras,
+  };
+}
+
 function deliverRingingCall(socket, userId) {
   const callId = userCall.get(userId);
-  if (!callId) return;
-  const call = calls.get(callId);
+  const pending = pendingCalls.get(pendingCallKey(callId, userId));
+  const call = pending || calls.get(callId);
   if (!call || call.closed || call.status !== "ringing" || call.calleeId !== userId) return;
+  forgetPendingCall(call);
   socket.emit("call:incoming", {
     callId: call.id,
     chatId: call.chatId,
     kind: call.kind,
     from: publicUser(getUserById(call.callerId), { online: true }),
   });
+  emitCall(call.callerId, "call:ringing", ringingPayload(call, { offline: false }));
 }
 
 function chatTitle(chat, viewerId) {
@@ -909,6 +948,7 @@ function finishCall(call, { status, actor, notify = true } = {}) {
   if (!call || call.closed) return;
   call.closed = true;
   clearCallTimer(call);
+  forgetPendingCall(call);
   calls.delete(call.id);
   if (userCall.get(call.callerId) === call.id) userCall.delete(call.callerId);
   if (userCall.get(call.calleeId) === call.id) userCall.delete(call.calleeId);
@@ -927,8 +967,10 @@ function finishCall(call, { status, actor, notify = true } = {}) {
 
   if (!notify) return;
   const payload = { callId: call.id, chatId: call.chatId, status, durationMs, body };
-  emitCall(call.callerId, "call:ended", payload);
-  emitCall(call.calleeId, "call:ended", payload);
+  const callerPayload = status === "missed" ? { ...payload, reason: "Yanıt verilmedi" } : payload;
+  const calleePayload = status === "missed" ? { ...payload, reason: "Cevapsız arama." } : payload;
+  emitCall(call.callerId, "call:ended", callerPayload);
+  emitCall(call.calleeId, "call:ended", calleePayload);
 }
 
 function getCallForUser(userId, callId) {
@@ -1145,12 +1187,17 @@ app.patch("/api/me", requireAuth, (req, res, next) => {
   try {
     const displayName = req.body.displayName != null ? String(req.body.displayName).trim() : req.user.display_name;
     const bio = req.body.bio != null ? String(req.body.bio).trim() : req.user.bio;
+    const phone = req.body.phone != null ? normalizePhone(req.body.phone) : (req.user.phone || "");
     if (displayName.length < 2 || displayName.length > 40) {
       throw httpError(400, "Görünen ad 2-40 karakter olmalı.");
     }
     if (bio.length > 140) throw httpError(400, "Hakkımda en fazla 140 karakter olabilir.");
-    db.prepare("UPDATE users SET display_name = ?, bio = ? WHERE id = ?").run(displayName, bio, req.user.id);
+    if (phone == null) throw httpError(400, "Telefon numarası 10-15 haneli olmalı.");
+    db.prepare("UPDATE users SET display_name = ?, bio = ?, phone = ? WHERE id = ?").run(displayName, bio, phone, req.user.id);
     const user = getUserById(req.user.id);
+    for (const chatId of db.prepare("SELECT chat_id FROM chat_members WHERE user_id = ?").all(user.id).map((row) => row.chat_id)) {
+      emitChatRefresh(chatId);
+    }
     res.json({ user: publicUser(user, { online: true }) });
   } catch (err) {
     next(err);
@@ -1770,15 +1817,12 @@ io.on("connection", (socket) => {
       socket.emit("call:ended", { callId, status: "busy", reason: "Zaten bir aramadasınız." });
       return;
     }
-    if (!isOnline(peerId) && !push.hasSubscriptions(peerId)) {
-      socket.emit("call:ended", { callId, chatId, status: "unavailable", reason: "Kişi çevrimdışı. Arama yapılamadı." });
-      return;
-    }
     if (userCall.has(peerId)) {
       socket.emit("call:ended", { callId, chatId, status: "busy", reason: "Kişi şu anda başka bir aramada." });
       emitCall(peerId, "call:busy-notice", { callId, from: publicUser(socket.user) });
       return;
     }
+    const calleeOnline = isOnline(peerId);
     const call = {
       id: callId,
       chatId,
@@ -1790,13 +1834,15 @@ io.on("connection", (socket) => {
       answeredAt: null,
       timer: null,
       closed: false,
+      pending: false,
     };
     calls.set(callId, call);
     userCall.set(userId, callId);
     userCall.set(peerId, callId);
+    if (!calleeOnline) rememberPendingCall(call);
     call.timer = setTimeout(() => finishCall(call, { status: "missed" }), CALL_RING_MS);
-    socket.emit("call:ringing", { callId, chatId, kind, peerId });
-    if (isOnline(peerId)) {
+    socket.emit("call:ringing", ringingPayload(call, { offline: !calleeOnline }));
+    if (calleeOnline) {
       emitCall(peerId, "call:incoming", {
         callId,
         chatId,
@@ -1871,7 +1917,20 @@ io.on("connection", (socket) => {
       const callId = userCall.get(userId);
       if (callId) {
         const call = calls.get(callId);
-        if (call) finishCall(call, { status: call.status === "active" ? "ended" : "missed", actor: socket.user });
+        if (!call) return;
+        if (call.status === "active") {
+          finishCall(call, { status: "ended", actor: socket.user });
+          return;
+        }
+        if (call.callerId === userId) {
+          finishCall(call, { status: "missed", actor: socket.user });
+          return;
+        }
+        if (call.calleeId === userId && call.status === "ringing") {
+          rememberPendingCall(call);
+          emitCall(call.callerId, "call:ringing", ringingPayload(call, { offline: true }));
+          notifyIncomingCall(call, getUserById(call.callerId));
+        }
       }
     }
   });

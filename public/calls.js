@@ -25,6 +25,7 @@
     cameraOff: false,
     ringtone: null,
     vibrateTimer: null,
+    offlinePending: false,
   };
 
   function app() {
@@ -131,14 +132,26 @@
       </div>`;
   }
 
+  function outgoingStatus() {
+    return callState.offlinePending
+      ? "Çevrimdışı — bildirim gönderildi, yanıt bekleniyor..."
+      : "Aranıyor...";
+  }
+
+  function peerTelHref() {
+    return app()?.telHref?.(callState.peer?.phone) || "";
+  }
+
   function renderOutgoing() {
     const label = callState.kind === "video" ? "Görüntülü arama" : "Sesli arama";
+    const tel = peerTelHref();
     setOverlay(`
       <div class="call-screen ringing">
-        ${peerCard(callState.peer, "Aranıyor...")}
+        ${peerCard(callState.peer, outgoingStatus())}
         <p class="call-kind">${label}</p>
         <div class="call-actions">
-          <button type="button" class="call-btn hang" id="call-cancel">İptal</button>
+          ${tel ? `<a class="call-btn tel" id="call-tel" href="${tel}">Normal Hattan Ara</a>` : ""}
+          <button type="button" class="call-btn hang" id="call-cancel">Kapat / İptal</button>
         </div>
       </div>`);
     $("#call-cancel").onclick = () => hangup("cancel");
@@ -148,6 +161,7 @@
     const label = callState.kind === "video" ? "Görüntülü arama" : "Sesli arama";
     setOverlay(`
       <div class="call-screen incoming">
+        <p class="call-kind">Gelen Arama</p>
         ${peerCard(callState.peer, label)}
         <div class="call-actions split">
           <button type="button" class="call-btn decline" id="call-decline">Reddet</button>
@@ -283,6 +297,7 @@
     callState.callId = null;
     callState.status = "idle";
     callState.role = null;
+    callState.offlinePending = false;
     hideOverlay();
     updateHeaderButtons();
   }
@@ -294,7 +309,7 @@
     cleanup();
   }
 
-  async   function startCall(kind) {
+  async function startCall(kind) {
     app()?.stopSpeech?.();
     const chat = app().activeChat();
     if (!chat || chat.type !== "direct" || !chat.peer) {
@@ -305,6 +320,11 @@
       toast("Zaten bir aramadasınız.");
       return;
     }
+    const offline = navigator.onLine === false || app()?.state?.offline || !app()?.state?.socket?.connected;
+    if (offline) {
+      app()?.promptOfflineCall?.(kind);
+      return;
+    }
     try {
       callState.kind = kind;
       callState.chatId = chat.id;
@@ -312,6 +332,7 @@
       callState.role = "caller";
       callState.callId = crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
       callState.status = "outgoing";
+      callState.offlinePending = chat.peer?.online === false;
       callState.localStream = await getMedia(kind);
       renderOutgoing();
       app().state.socket?.emit("call:invite", { callId: callState.callId, chatId: chat.id, kind });
@@ -404,12 +425,15 @@
     const video = $("#video-call-btn");
     if (voice) voice.hidden = !show;
     if (video) video.hidden = !show;
+    app()?.updateCallFallbackUi?.();
   }
 
   function bindSocket(socket) {
     socket.on("call:ringing", (payload) => {
       if (payload.callId !== callState.callId) return;
       callState.status = "outgoing";
+      callState.offlinePending = Boolean(payload.offline);
+      if (callState.role === "caller") renderOutgoing();
     });
     socket.on("call:incoming", (payload) => {
       if (callState.status !== "idle") {
@@ -444,7 +468,7 @@
         || (payload.status === "declined" ? "Arama reddedildi."
           : payload.status === "busy" ? "Kişi şu anda başka bir aramada."
             : payload.status === "unavailable" ? "Kişi çevrimdışı. Arama yapılamadı."
-              : payload.status === "missed" ? "Cevapsız arama."
+              : payload.status === "missed" ? "Yanıt verilmedi"
                 : payload.status === "ended" ? "Arama sonlandı."
                   : "Arama sonlandı.");
       cleanup();

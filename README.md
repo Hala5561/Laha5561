@@ -66,12 +66,14 @@ Davet kodları, üyeler, sohbetler ve mesajlar `data/sohbet.db` dosyasında tutu
 ## Özellikler
 
 - Kullanıcı adı veya telefon ile kayıt / giriş, şifreler hashlenir
-- Profil: görünen ad, Hakkımda, yüklenen avatar veya renkli baş harf
+- Profil: görünen ad, Hakkımda, telefon numarası, yüklenen avatar veya renkli baş harf
 - Birebir sohbet ve grup sohbeti
 - Anlık mesaj, yazıyor..., çevrimiçi ve son görülme
 - Gönderildi / iletildi / okundu işaretleri ve okunmamış sayısı
 - Emoji, fotoğraf, video, sesli mesaj, sticker ve dosya gönderimi
 - Birebir görüntülü ve sesli arama
+- Çevrimdışı arama: bekleyen arama, yüksek öncelikli bildirim, cevapsız arama kaydı ve Geri Ara
+- İnternet yokken kayıtlı numaradan Normal Hattan Ara (`tel:`)
 - Yazıyor / ses kaydediyor göstergeleri
 - Gelen mesajı sesli dinleme
 - Anahtarsız yabancı dil çevirisi
@@ -81,7 +83,7 @@ Davet kodları, üyeler, sohbetler ve mesajlar `data/sohbet.db` dosyasında tutu
 - Mesaja yanıt verme ve kendi mesajını silme
 - Sohbet, kişi ve mesaj arama
 - Açık / koyu tema, renk temaları ve sohbet duvar kâğıtları
-- Ayarlar paneli: görünüm, bildirim, ses, titreşim, çeviri ve hesap
+- Ayarlar paneli: görünüm, bildirim, ses, titreşim, çeviri, telefon numarası ve hesap
 - Kendi hareketli çıkartmanı fotoğraf veya emoji ile oluşturma
 - Mobilde liste ile sohbet arasında geçiş
 - Arayüz tamamen Türkçedir
@@ -117,4 +119,4 @@ Sunucu çalışırken:
 npm run smoke
 ```
 
-Bu komut girişi, davet kodunu, sohbet oluşturmayı, mesajı, fotoğraf/video/ses yüklemeyi, HTTP Range oynatmayı, sticker kaydını, özel hareketli çıkartma oluşturma/listeleme/silme ve sohbette göndermeyi, yazıyor/kayıt olaylarını, arama sinyalini, PWA dosyalarını, Web Push anahtarını ve aboneliğini, çevrimdışı kuyruk yinelemesini, service worker önbellek listesini, masaüstü/mobil Ayarlar ve Çıkartma Yap arayüzünü, çeviri doğrulamasını ve yetkisiz kaydı kontrol eder.
+Bu komut girişi, davet kodunu, sohbet oluşturmayı, mesajı, fotoğraf/video/ses yüklemeyi, HTTP Range oynatmayı, sticker kaydını, özel hareketli çıkartma oluşturma/listeleme/silme ve sohbette göndermeyi, yazıyor/kayıt olaylarını, arama sinyalini, çevrimdışı bekleyen aramayı, geç bağlanan alıcının aramayı yanıtlamasını, cevapsız arama kaydını, profil telefonunu, PWA dosyalarını, Web Push anahtarını ve aboneliğini, çevrimdışı kuyruk yinelemesini, service worker önbellek listesini, masaüstü/mobil Ayarlar, telefon ve Çıkartma Yap arayüzünü, çeviri doğrulamasını ve yetkisiz kaydı kontrol eder.
