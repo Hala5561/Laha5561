@@ -1,1 +1,109 @@
-# Laha5561
+# Sohbet
+
+Sohbet, ailenizle kullanabileceğiniz gerçek zamanlı bir mesajlaşma uygulamasıdır. Hesaplar, sohbetler ve mesajlar SQLite veritabanında saklanır; sunucu yeniden başlasa da veriler durur. Mesajlar, yazıyor bilgisi, çevrimiçi / son görülme durumu ve okundu işaretleri Socket.io ile anında iletilir.
+
+Yeni kayıt **yalnızca geçerli bir davet kodu** ile yapılabilir. Böylece uygulamayı bilen yabancılar kendi hesaplarını açamaz.
+
+## Kurulum ve çalıştırma
+
+Gereksinimler: Node.js 18 veya üzeri.
+
+```bash
+npm install
+npm start
+```
+
+Tarayıcıda [http://127.0.0.1:3000](http://127.0.0.1:3000) adresini açın.
+
+Geliştirme için aynı komut yeterlidir:
+
+```bash
+npm run dev
+```
+
+Uygulama `0.0.0.0:3000` üzerinde dinler. Portu değiştirmek için:
+
+```bash
+PORT=8080 npm start
+```
+
+## Test hesapları
+
+İlk açılışta örnek aile hesapları otomatik oluşur. Giriş ekranındaki kartlara tıklayarak da giriş yapabilirsiniz.
+
+| Rol | Kullanıcı adı | Şifre |
+| --- | --- | --- |
+| Yönetici | `ayse` | `demo123` |
+| Üye | `mehmet` | `demo123` |
+| Üye | `zeynep` | `demo123` |
+| Üye | `05551234567` | `demo123` |
+
+Örnek davet kodu (çok kullanımlık): `AILE-SOHBET`
+
+Bu kod giriş ekranında test notu olarak da yazar. Aileyi gerçek kullanıma alırken yönetici olarak giriş yapıp bu kodu iptal edin ve yeni kodlar üretin.
+
+Örnek hesapları oluşturmamak için:
+
+```bash
+SEED_DEMO=0 npm start
+```
+
+Bu durumda ilk kayıt olan kişi davet kodu olmadan **Yönetici** olur. Sonraki her kayıt davet kodu ister.
+
+## Davet kodu nasıl çalışır?
+
+1. Yönetici (`ayse` veya ilk kayıt olan kişi) giriş yapar.
+2. Sol menüdeki kalkan simgesinden **Aile Yönetimi** panelini açar.
+3. **Davet Kodları** bölümünde aktif kodları görür.
+4. **Yeni Davet Kodu Oluştur** ile tek kullanımlık veya çok kullanımlık kod üretir.
+5. Kodu aile üyesine iletir. Üye **Kayıt Ol** ekranında **Davet Kodu** alanına bu kodu yazar.
+6. Geçersiz, iptal edilmiş veya tükenmiş kodda uygulama **Geçersiz davet kodu** hatası verir.
+7. Yönetici bir kodu **İptal Et** ile kapatabilir; iptal edilen kodla yeni kayıt yapılamaz.
+8. Gerekirse **Aile Üyeleri** listesinden bir üyeyi kaldırabilir. Yönetici hesabı silinemez.
+
+Davet kodları, üyeler, sohbetler ve mesajlar `data/sohbet.db` dosyasında tutulur. Yüklenen fotoğraf ve dosyalar `uploads/` klasöründedir.
+
+## Özellikler
+
+- Kullanıcı adı veya telefon ile kayıt / giriş, şifreler hashlenir
+- Profil: görünen ad, Hakkımda, yüklenen avatar veya renkli baş harf
+- Birebir sohbet ve grup sohbeti
+- Anlık mesaj, yazıyor..., çevrimiçi ve son görülme
+- Gönderildi / iletildi / okundu işaretleri ve okunmamış sayısı
+- Emoji, fotoğraf ve dosya gönderimi
+- Mesaja yanıt verme ve kendi mesajını silme
+- Sohbet, kişi ve mesaj arama
+- Açık / koyu tema
+- Mobilde liste ile sohbet arasında geçiş
+- Arayüz tamamen Türkçedir
+
+## Veriyi sıfırlama
+
+Sunucuyu durdurun, ardından:
+
+```bash
+rm -f data/sohbet.db data/sohbet.db-* data/.jwt-secret
+rm -rf uploads/*
+mkdir -p uploads
+npm start
+```
+
+## Render / Railway'e yayınlama
+
+1. Bu depoyu GitHub'a yükleyin.
+2. Render veya Railway'de yeni bir **Web Service** oluşturun ve bu depoyu bağlayın.
+3. Ortam: **Node**. Build komutu: `npm install`. Start komutu: `npm start`.
+4. Platform `PORT` değişkenini kendisi verir. Uygulama `process.env.PORT || 3000` kullanır ve `0.0.0.0` üzerinde dinler; ekstra port ayarı gerekmez.
+5. Yayınlandıktan sonra verilen HTTPS adresini tarayıcıda açın.
+
+Not: SQLite dosyası (`data/sohbet.db`) ve yüklenen dosyalar (`uploads/`) varsayılan diskte kalıcı olmayabilir. Kalıcı veri için Render'da persistent disk, Railway'de volume bağlayın; aksi halde yeniden dağıtımda veriler sıfırlanabilir.
+
+## Duman testi
+
+Sunucu çalışırken:
+
+```bash
+npm run smoke
+```
+
+Bu komut girişi, davet kodunu, sohbet oluşturmayı, mesajı, dosya yüklemeyi ve yetkisiz kaydı kontrol eder.
