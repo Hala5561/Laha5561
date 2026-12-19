@@ -531,6 +531,7 @@ app.get("/api/auth/status", (_req, res) => {
   res.json({
     needsSetup: userCount() === 0,
     registration: userCount() === 0 ? "open" : "invite",
+    demoEnabled: process.env.SEED_DEMO !== "0",
   });
 });
 

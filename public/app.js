@@ -18,6 +18,7 @@ const state = {
   theme: localStorage.getItem("sohbet_theme") || "light",
   authTab: "login",
   needsSetup: false,
+  demoEnabled: false,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -135,16 +136,23 @@ function showAuth() {
 function showMessenger() {
   authScreen.hidden = true;
   messenger.hidden = false;
-  $("#rail-admin").hidden = !state.user?.isAdmin;
+  const isAdmin = Boolean(state.user?.isAdmin);
+  $("#rail-admin").hidden = !isAdmin;
+  $("#sidebar-admin").hidden = !isAdmin;
   renderRailAvatar();
 }
 
-function renderRailAvatar() {
-  const btn = $("#open-profile");
+function paintProfileButton(btn) {
+  if (!btn) return;
   btn.innerHTML = state.user?.avatarUrl
     ? `<img src="${state.user.avatarUrl}" alt="">`
     : escapeHtml(initials(state.user?.displayName));
   btn.style.background = state.user?.avatarColor || "#0f766e";
+}
+
+function renderRailAvatar() {
+  paintProfileButton($("#open-profile"));
+  paintProfileButton($("#sidebar-profile"));
 }
 
 function activeChat() {
@@ -722,20 +730,65 @@ async function logout(callApi = true) {
   showAuth();
 }
 
+function renderDemoBox() {
+  const root = $("#demo-box-root");
+  if (!root) return;
+  if (!state.demoEnabled) {
+    root.innerHTML = "";
+    return;
+  }
+  root.innerHTML = `
+    <aside class="demo-box">
+      <h2>Test hesapları</h2>
+      <p>Aile yöneticisi ve örnek üyeler. Şifrelerin tümü <strong>demo123</strong>.</p>
+      <div class="demo-grid">
+        <button type="button" class="demo-chip" data-demo="ayse">
+          <span>Ayşe Yılmaz</span>
+          <small>Yönetici · ayse</small>
+        </button>
+        <button type="button" class="demo-chip" data-demo="mehmet">
+          <span>Mehmet Kaya</span>
+          <small>Üye · mehmet</small>
+        </button>
+        <button type="button" class="demo-chip" data-demo="zeynep">
+          <span>Zeynep Demir</span>
+          <small>Üye · zeynep</small>
+        </button>
+        <button type="button" class="demo-chip" data-demo="05551234567">
+          <span>Can Öztürk</span>
+          <small>Üye · 05551234567</small>
+        </button>
+      </div>
+      <p class="demo-note">Yeni üye kaydı için örnek davet kodu: <code>AILE-SOHBET</code></p>
+    </aside>
+  `;
+  root.querySelectorAll("[data-demo]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelector('[data-auth-tab="login"]').click();
+      $("#login-form").handle.value = btn.dataset.demo;
+      $("#login-form").password.value = "demo123";
+      $("#login-form").requestSubmit();
+    });
+  });
+}
+
 async function boot() {
   applyTheme();
   $("#emoji-picker").innerHTML = EMOJIS.map((emoji) => `<button type="button" data-emoji="${emoji}">${emoji}</button>`).join("");
   try {
     const status = await api("/api/auth/status");
     state.needsSetup = status.needsSetup;
+    state.demoEnabled = status.demoEnabled === true;
     if (state.needsSetup) {
       $("#invite-field").hidden = true;
-      $("#invite-hint").hidden = true;
+      $("#invite-hint").hidden = false;
+      $("#invite-hint").textContent = "İlk kayıt olan kişi Aile Yöneticisi olur, davet kodu gerekmez.";
       document.querySelector('[data-auth-tab="register"]').click();
     }
   } catch {
     // ignore
   }
+  renderDemoBox();
 
   if (state.token) {
     try {
@@ -794,15 +847,6 @@ $("#register-form").addEventListener("submit", async (event) => {
   }
 });
 
-document.querySelectorAll("[data-demo]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelector('[data-auth-tab="login"]').click();
-    $("#login-form").handle.value = btn.dataset.demo;
-    $("#login-form").password.value = "demo123";
-    $("#login-form").requestSubmit();
-  });
-});
-
 $("#chat-search").addEventListener("input", renderChatList);
 $("#chat-list").addEventListener("click", (event) => {
   const chatBtn = event.target.closest("[data-chat-id]");
@@ -815,12 +859,17 @@ $("#new-chat-btn").onclick = () => openNewChat().catch((err) => toast(err.messag
 $("#rail-new-chat").onclick = () => openNewChat().catch((err) => toast(err.message));
 $("#new-group-btn").onclick = () => openNewGroup().catch((err) => toast(err.message));
 $("#open-profile").onclick = openProfile;
+$("#sidebar-profile").onclick = openProfile;
 $("#rail-admin").onclick = () => openAdmin().catch((err) => toast(err.message));
-$("#theme-toggle").onclick = () => {
+$("#sidebar-admin").onclick = () => openAdmin().catch((err) => toast(err.message));
+function toggleTheme() {
   state.theme = state.theme === "dark" ? "light" : "dark";
   applyTheme();
-};
+}
+$("#theme-toggle").onclick = toggleTheme;
+$("#sidebar-theme").onclick = toggleTheme;
 $("#logout-btn").onclick = () => logout();
+$("#sidebar-logout").onclick = () => logout();
 $("#back-btn").onclick = () => {
   state.activeChatId = null;
   renderConversation();
