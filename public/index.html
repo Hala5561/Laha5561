@@ -79,6 +79,19 @@
       </section>
 
       <section id="messenger" class="messenger" hidden>
+        <div id="offline-banner" class="offline-banner" hidden>
+          İnternet bağlantısı yok — eski sohbetleri okuyabilir, mesaj yazabilirsin; bağlantı gelince otomatik gönderilecek
+        </div>
+        <div id="notify-banner" class="notify-banner" hidden>
+          <span>Yeni mesaj ve aramalar için bildirimleri açın.</span>
+          <button type="button" class="btn primary" id="notify-banner-btn">🔔 Bildirimleri Aç</button>
+          <button type="button" class="icon-btn" id="notify-banner-close" aria-label="Kapat">×</button>
+        </div>
+        <div id="install-banner" class="install-banner" hidden>
+          <span>Sohbet’i ana ekrana ekleyin.</span>
+          <button type="button" class="btn primary" id="install-banner-btn">Uygulamayı Yükle</button>
+          <button type="button" class="icon-btn" id="install-banner-close" aria-label="Kapat">×</button>
+        </div>
         <aside class="rail">
           <button type="button" class="rail-avatar" id="open-profile" title="Profil"></button>
           <button type="button" class="rail-btn active" data-panel="chats" title="Sohbetler">💬</button>
@@ -186,12 +199,6 @@
     </div>
     <div id="call-overlay" class="call-overlay" hidden></div>
     <div id="toast" class="toast" hidden></div>
-    <div id="install-banner" class="install-banner" hidden>
-      <span>Sohbet’i ana ekrana ekleyin.</span>
-      <button type="button" class="btn primary" id="install-banner-btn">Uygulamayı Yükle</button>
-      <button type="button" class="icon-btn" id="install-banner-close">×</button>
-    </div>
-
     <script src="/socket.io/socket.io.js"></script>
     <script src="/stickers.js"></script>
     <script src="/calls.js"></script>

@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { io } from "socket.io-client";
+import puppeteer from "puppeteer-core";
 
 const BASE = process.env.BASE_URL || "http://127.0.0.1:3000";
 
@@ -234,6 +235,63 @@ async function main() {
   assert(icon.ok, "PWA ikonu sunulamadı");
   const manifestJson = await manifest.json();
   assert(manifestJson.name === "Sohbet" && manifestJson.display === "standalone", "Manifest içeriği hatalı");
+  const swText = await sw.text();
+  const precacheNeedles = [
+    "/index.html",
+    "/styles.css",
+    "/app.js",
+    "/calls.js",
+    "/stickers.js",
+    "/manifest.webmanifest",
+    "/favicon.svg",
+    "/icons/icon-192.png",
+    "/icons/icon-512.png",
+    "/socket.io/socket.io.js",
+  ];
+  for (const asset of precacheNeedles) {
+    assert(swText.includes(asset), `Service worker önbellek listesinde yok: ${asset}`);
+  }
+  assert(swText.includes("addEventListener(\"push\""), "Service worker push dinleyicisi yok");
+  assert(swText.includes("notificationclick"), "Service worker notificationclick yok");
+  assert(swText.includes("/?chat="), "Bildirim tıklanınca sohbet derin bağlantısı yok");
+
+  const unauthKey = await req("/api/push/public-key");
+  assert(unauthKey.res.status === 401, "VAPID açık anahtar oturum istemeli");
+  const pushKey = await req("/api/push/public-key", { token: admin.token });
+  assert(pushKey.res.ok && typeof pushKey.data.publicKey === "string" && pushKey.data.publicKey.length > 20, "VAPID açık anahtar alınamadı");
+
+  const fakeSub = {
+    endpoint: `https://push.example.test/smoke-${Date.now()}`,
+    keys: { p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", auth: "tBHItJI5svbpez7KI4CCXg" },
+  };
+  const subscribed = await req("/api/push/subscribe", {
+    method: "POST",
+    token: registered.data.token,
+    body: { subscription: fakeSub },
+  });
+  assert(subscribed.res.status === 201 && subscribed.data.ok, `Push aboneliği kaydedilemedi: ${subscribed.data.error}`);
+  const unsubscribed = await req("/api/push/unsubscribe", {
+    method: "POST",
+    token: registered.data.token,
+    body: { endpoint: fakeSub.endpoint },
+  });
+  assert(unsubscribed.res.ok && unsubscribed.data.ok, "Push aboneliği silinemedi");
+
+  const clientId = `smoke-client-${Date.now()}`;
+  const firstOutbox = await req(`/api/chats/${direct.data.chat.id}/messages`, {
+    method: "POST",
+    token: admin.token,
+    body: { body: "Çevrimdışı kuyruk denemesi", clientId },
+  });
+  assert(firstOutbox.res.status === 201, `İstemci kimlikli mesaj gönderilemedi: ${firstOutbox.data.error}`);
+  const secondOutbox = await req(`/api/chats/${direct.data.chat.id}/messages`, {
+    method: "POST",
+    token: admin.token,
+    body: { body: "Çevrimdışı kuyruk denemesi", clientId },
+  });
+  assert(secondOutbox.res.ok, "Aynı clientId ikinci kez reddedilmemeli");
+  assert(secondOutbox.data.message.id === firstOutbox.data.message.id, "Çevrimdışı kuyruk yinelenen mesaj üretti");
+  assert(firstOutbox.data.message.clientId === clientId, "Mesaj clientId dönmedi");
 
   await new Promise((resolve, reject) => {
     const a = io(BASE, { auth: { token: admin.token } });
@@ -329,6 +387,60 @@ async function main() {
   } else {
     assert(translated.res.status === 503, `Çeviri beklenmeyen durum: ${translated.res.status}`);
     assert(String(translated.data.error || "").length > 0, "Çeviri hata mesajı yok");
+  }
+
+  const chromePath = process.env.CHROME_PATH || "/usr/local/bin/google-chrome";
+  const browser = await puppeteer.launch({
+    executablePath: chromePath,
+    headless: true,
+    args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"],
+  });
+  try {
+    for (const viewport of [
+      { name: "masaüstü", width: 1280, height: 800 },
+      { name: "mobil", width: 390, height: 844 },
+    ]) {
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      const errors = [];
+      page.on("pageerror", (err) => errors.push(String(err.message || err)));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+      await page.setViewport({ width: viewport.width, height: viewport.height, isMobile: viewport.width < 500 });
+      await page.goto(BASE, { waitUntil: "networkidle0", timeout: 20000 });
+      await page.waitForSelector("#login-form", { timeout: 8000 });
+      await page.waitForSelector('[data-demo="ayse"]', { timeout: 8000 });
+      await page.$eval('[data-demo="ayse"]', (el) => el.scrollIntoView({ block: "center" }));
+      await page.click('[data-demo="ayse"]');
+      await page.waitForSelector("#messenger:not([hidden])", { timeout: 8000 });
+      await page.waitForSelector("#chat-list .chat-item, #chat-list .hero-copy", { timeout: 8000 });
+      const profileSel = viewport.width < 500 ? "#sidebar-profile" : "#open-profile";
+      await page.waitForSelector(profileSel, { timeout: 5000 });
+      await page.click(profileSel);
+      await page.waitForSelector("#push-toggle", { timeout: 5000 });
+      const pushLabel = await page.$eval("#push-toggle", (el) => el.textContent);
+      assert(pushLabel.includes("Bildirimleri Aç") || pushLabel.includes("Bildirimleri Kapat"), `${viewport.name} profilinde bildirim düğmesi yok`);
+      const bannerText = await page.$eval("#offline-banner", (el) => el.textContent);
+      assert(bannerText.includes("İnternet bağlantısı yok"), `${viewport.name} çevrimdışı bandı metni yok`);
+      const outboxReady = await page.evaluate(() => typeof window.SohbetApp?.state === "object");
+      assert(outboxReady, `${viewport.name} uygulama durumu yok`);
+      const sourceHasOutbox = await page.evaluate(async () => {
+        const text = await fetch("/app.js").then((res) => res.text());
+        return text.includes("flushOutbox") && text.includes("Bekliyor") && text.includes("sohbet-offline");
+      });
+      assert(sourceHasOutbox, `${viewport.name} çevrimdışı giden kutusu kodu yok`);
+      const swReady = await page.evaluate(async () => {
+        if (!("serviceWorker" in navigator)) return false;
+        const reg = await navigator.serviceWorker.ready;
+        return Boolean(reg?.active || reg?.waiting || reg?.installing);
+      });
+      assert(swReady, `${viewport.name} service worker hazır değil`);
+      assert(errors.length === 0, `${viewport.name} konsol hataları: ${errors.join(" | ")}`);
+      await context.close();
+    }
+  } finally {
+    await browser.close();
   }
 
   console.log("Duman testi başarılı");
