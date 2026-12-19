@@ -117,6 +117,23 @@ const upload = multer({
   },
 });
 
+const stickerUpload = multer({
+  storage: diskStorage,
+  limits: { fileSize: MAX_PHOTO_BYTES, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (classifyUpload(file) !== "image") {
+      cb(new Error("Çıkartma için bir görsel seçin."));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+const STICKER_SHAPES = new Set(["round", "square", "heart", "star"]);
+const STICKER_ANIMS = new Set(["bounce", "pulse", "shake", "spin", "glow", "rainbow"]);
+const MAX_CUSTOM_STICKERS = 60;
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
 const online = new Map();
 const loginAttempts = new Map();
 const calls = new Map();
@@ -507,8 +524,50 @@ function publicMessage(row) {
     createdAt: row.created_at,
     receipt: row.type === "system" || row.type === "call" ? null : receiptState(row),
     stickerId: !deleted && row.type === "sticker" ? row.body : null,
+    customSticker: !deleted && row.type === "sticker" ? customStickerFromBody(row.body) : null,
     clientId: row.client_id || null,
   };
+}
+
+function publicCustomSticker(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    userId: row.user_id,
+    source: row.source,
+    imageUrl: row.image_path ? `/api/stickers/${row.id}/image?v=${encodeURIComponent(row.image_path)}` : null,
+    emoji: row.emoji || "",
+    bgFrom: row.bg_from,
+    bgTo: row.bg_to,
+    caption: row.caption || "",
+    captionPos: row.caption_pos,
+    shape: row.shape,
+    animation: row.animation,
+    createdAt: row.created_at,
+  };
+}
+
+function customStickerFromBody(body) {
+  const value = String(body || "");
+  if (!value.startsWith("custom:")) return null;
+  const row = db.prepare("SELECT * FROM custom_stickers WHERE id = ?").get(value.slice(7));
+  return publicCustomSticker(row);
+}
+
+function isSupportedStickerId(stickerId) {
+  if (STICKER_IDS.has(stickerId)) return true;
+  if (!String(stickerId || "").startsWith("custom:")) return false;
+  const row = db.prepare("SELECT id FROM custom_stickers WHERE id = ?").get(String(stickerId).slice(7));
+  return Boolean(row);
+}
+
+function normalizeHex(value, fallback) {
+  const color = String(value || "").trim();
+  return HEX_COLOR.test(color) ? color.toLowerCase() : fallback;
+}
+
+function normalizeCaption(value) {
+  return String(value || "").trim().slice(0, 40);
 }
 
 function isActivelyViewing(userId) {
@@ -1332,7 +1391,7 @@ app.post("/api/chats/:id/messages", requireAuth, (req, res, next) => {
       }
       if (!body && !req.file && !stickerId) throw httpError(400, "Mesaj veya dosya gerekli.");
       if (body.length > 4000) throw httpError(400, "Mesaj en fazla 4000 karakter olabilir.");
-      if (stickerId && !STICKER_IDS.has(stickerId)) throw httpError(400, "Bu sticker desteklenmiyor.");
+      if (stickerId && !isSupportedStickerId(stickerId)) throw httpError(400, "Bu sticker desteklenmiyor.");
       if (replyToId) {
         const reply = db.prepare("SELECT * FROM messages WHERE id = ? AND chat_id = ?").get(replyToId, req.params.id);
         if (!reply) throw httpError(400, "Yanıtlanan mesaj bulunamadı.");
@@ -1434,6 +1493,108 @@ function serveChatFile(req, res, next) {
 
 app.get("/api/files/:messageId", requireAuth, serveChatFile);
 app.head("/api/files/:messageId", requireAuth, serveChatFile);
+
+app.get("/api/stickers", requireAuth, (req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT * FROM custom_stickers
+       WHERE user_id = ? AND deleted_at IS NULL
+       ORDER BY created_at DESC`
+    )
+    .all(req.user.id);
+  res.json({ stickers: rows.map(publicCustomSticker) });
+});
+
+app.get("/api/stickers/:id", requireAuth, (req, res, next) => {
+  try {
+    const row = db.prepare("SELECT * FROM custom_stickers WHERE id = ?").get(req.params.id);
+    if (!row) throw httpError(404, "Çıkartma bulunamadı.");
+    res.json({ sticker: publicCustomSticker(row) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get("/api/stickers/:id/image", requireAuth, (req, res, next) => {
+  try {
+    const row = db.prepare("SELECT * FROM custom_stickers WHERE id = ?").get(req.params.id);
+    if (!row || !row.image_path) throw httpError(404, "Çıkartma görseli yok.");
+    const filePath = path.join(UPLOAD_DIR, path.basename(row.image_path));
+    if (!filePath.startsWith(UPLOAD_DIR) || !fs.existsSync(filePath)) throw httpError(404, "Çıkartma görseli yok.");
+    sendMediaFile(req, res, filePath, row.image_mime || "image/png");
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post("/api/stickers", requireAuth, (req, res, next) => {
+  stickerUpload.single("image")(req, res, (err) => {
+    if (err) {
+      const tooBig = err.code === "LIMIT_FILE_SIZE";
+      return next(httpError(400, tooBig ? "Çıkartma görseli en fazla 10 MB olabilir." : (err.message || "Çıkartma yüklenemedi.")));
+    }
+    try {
+      const count = db
+        .prepare("SELECT COUNT(*) AS n FROM custom_stickers WHERE user_id = ? AND deleted_at IS NULL")
+        .get(req.user.id).n;
+      if (count >= MAX_CUSTOM_STICKERS) {
+        if (req.file) fs.promises.unlink(req.file.path).catch(() => {});
+        throw httpError(400, "En fazla 60 özel çıkartma kaydedebilirsiniz.");
+      }
+      const source = req.file ? "photo" : "emoji";
+      const emoji = String(req.body.emoji || "").trim().slice(0, 8);
+      if (source === "emoji" && !emoji) throw httpError(400, "Bir emoji veya fotoğraf seçin.");
+      if (req.file) {
+        const limitError = uploadLimitError(req.file);
+        if (limitError) {
+          fs.promises.unlink(req.file.path).catch(() => {});
+          throw httpError(400, limitError);
+        }
+      }
+      const shape = STICKER_SHAPES.has(String(req.body.shape || "")) ? String(req.body.shape) : "round";
+      const animation = STICKER_ANIMS.has(String(req.body.animation || "")) ? String(req.body.animation) : "bounce";
+      const captionPos = String(req.body.captionPos || "") === "top" ? "top" : "bottom";
+      const id = uuid();
+      db.prepare(
+        `INSERT INTO custom_stickers (
+           id, user_id, source, image_path, image_mime, emoji, bg_from, bg_to,
+           caption, caption_pos, shape, animation, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        id,
+        req.user.id,
+        source,
+        req.file ? req.file.filename : null,
+        req.file ? mimeForFile(req.file) : null,
+        source === "emoji" ? emoji : "",
+        normalizeHex(req.body.bgFrom, "#0f766e"),
+        normalizeHex(req.body.bgTo, "#115e59"),
+        normalizeCaption(req.body.caption),
+        captionPos,
+        shape,
+        animation,
+        now()
+      );
+      const sticker = publicCustomSticker(db.prepare("SELECT * FROM custom_stickers WHERE id = ?").get(id));
+      res.status(201).json({ sticker });
+    } catch (error) {
+      if (req.file) fs.promises.unlink(req.file.path).catch(() => {});
+      next(error);
+    }
+  });
+});
+
+app.delete("/api/stickers/:id", requireAuth, (req, res, next) => {
+  try {
+    const row = db.prepare("SELECT * FROM custom_stickers WHERE id = ?").get(req.params.id);
+    if (!row || row.deleted_at) throw httpError(404, "Çıkartma bulunamadı.");
+    if (row.user_id !== req.user.id) throw httpError(403, "Yalnızca kendi çıkartmanızı silebilirsiniz.");
+    db.prepare("UPDATE custom_stickers SET deleted_at = ? WHERE id = ?").run(now(), row.id);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
 
 app.post("/api/translate", requireAuth, async (req, res, next) => {
   try {

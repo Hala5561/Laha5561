@@ -34,12 +34,17 @@ const state = {
   typing: {},
   socket: null,
   theme: localStorage.getItem("sohbet_theme") || "light",
+  colorTheme: localStorage.getItem("sohbet_color") || "klasik",
+  wallpaper: localStorage.getItem("sohbet_wallpaper") || "varsayilan",
   authTab: "login",
   needsSetup: false,
   demoEnabled: false,
   vibrate: localStorage.getItem("sohbet_vibrate") !== "0",
+  sound: localStorage.getItem("sohbet_sound") !== "0",
   autoSpeak: localStorage.getItem("sohbet_autospeak") === "1",
   translateLang: localStorage.getItem("sohbet_translate_lang") || "tr",
+  myStickers: [],
+  customStickerCache: {},
   translations: {},
   sending: false,
   speakingId: null,
@@ -74,9 +79,97 @@ function haptic(pattern) {
   try { navigator.vibrate?.(pattern); } catch { /* unsupported */ }
 }
 
+const COLOR_THEMES = [
+  { id: "klasik", label: "Klasik Yeşil", swatch: "#0f766e" },
+  { id: "okyanus", label: "Okyanus Mavisi", swatch: "#0369a1" },
+  { id: "mor", label: "Gece Moru", swatch: "#6d28d9" },
+  { id: "gul", label: "Gül Kurusu", swatch: "#be123c" },
+  { id: "gunbatimi", label: "Gün Batımı", swatch: "#c2410c" },
+  { id: "amoled", label: "Koyu Gece (AMOLED)", swatch: "#000000" },
+];
+
+const WALLPAPERS = [
+  { id: "varsayilan", label: "Varsayılan" },
+  { id: "desen", label: "Klasik Desen" },
+  { id: "gecis", label: "Yumuşak Geçiş" },
+  { id: "yildiz", label: "Yıldızlı Gece" },
+];
+
+const STICKER_SHAPES = [
+  { id: "round", label: "Yuvarlak" },
+  { id: "square", label: "Kare" },
+  { id: "heart", label: "Kalp" },
+  { id: "star", label: "Yıldız" },
+];
+
+const STICKER_ANIMS = [
+  { id: "bounce", label: "Zıpla" },
+  { id: "pulse", label: "Nabız" },
+  { id: "shake", label: "Sallan" },
+  { id: "spin", label: "Dön" },
+  { id: "glow", label: "Parla" },
+  { id: "rainbow", label: "Gökkuşağı" },
+];
+
+const STICKER_GRADIENTS = [
+  { from: "#0f766e", to: "#115e59", label: "Yeşil" },
+  { from: "#0369a1", to: "#0ea5e9", label: "Mavi" },
+  { from: "#6d28d9", to: "#a78bfa", label: "Mor" },
+  { from: "#be123c", to: "#fb7185", label: "Gül" },
+  { from: "#c2410c", to: "#f59e0b", label: "Gün batımı" },
+  { from: "#0f172a", to: "#334155", label: "Gece" },
+];
+
 function applyTheme() {
+  if (state.colorTheme === "amoled") state.theme = "dark";
   document.documentElement.dataset.theme = state.theme;
+  document.documentElement.dataset.color = state.colorTheme;
+  document.documentElement.dataset.wallpaper = state.wallpaper;
   localStorage.setItem("sohbet_theme", state.theme);
+  localStorage.setItem("sohbet_color", state.colorTheme);
+  localStorage.setItem("sohbet_wallpaper", state.wallpaper);
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta && accent) meta.setAttribute("content", accent);
+}
+
+function playTone(freq = 880, duration = 0.12) {
+  if (!state.sound) return;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+  try {
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = freq;
+    gain.gain.value = 0.0001;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    const t = ctx.currentTime;
+    gain.gain.exponentialRampToValueAtTime(0.07, t + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+    osc.start();
+    osc.stop(t + duration + 0.02);
+    osc.onended = () => ctx.close().catch(() => {});
+    ctx.resume().catch(() => {});
+  } catch { /* autoplay may be blocked */ }
+}
+
+function customStickerId(sticker) {
+  return sticker?.id ? `custom:${sticker.id}` : "";
+}
+
+function findCustomSticker(stickerId, fallback) {
+  if (fallback) return fallback;
+  const id = String(stickerId || "").startsWith("custom:") ? String(stickerId).slice(7) : stickerId;
+  return state.customStickerCache[id]
+    || state.myStickers.find((item) => item.id === id)
+    || null;
+}
+
+function rememberCustomSticker(sticker) {
+  if (sticker?.id) state.customStickerCache[sticker.id] = sticker;
 }
 
 function initials(name) {
@@ -290,6 +383,7 @@ function pendingFromOutbox(item) {
     type: item.type,
     body: item.type === "sticker" ? item.stickerId : item.body,
     stickerId: item.stickerId || null,
+    customSticker: findCustomSticker(item.stickerId),
     pending: true,
     createdAt: item.createdAt,
     replyTo: item.replyTo || null,
@@ -468,7 +562,14 @@ function mediaSrc(msg) {
 function renderMedia(msg) {
   if (msg.deleted) return `<p><em>Bu mesaj silindi</em></p>`;
   if (msg.type === "sticker") {
-    return `<div class="sticker-bubble" title="${escapeHtml(window.SohbetStickers?.label(msg.stickerId || msg.body) || "Sticker")}">${window.SohbetStickers?.render(msg.stickerId || msg.body) || ""}</div>`;
+    const stickerId = msg.stickerId || msg.body;
+    if (String(stickerId || "").startsWith("custom:") || msg.customSticker) {
+      const custom = findCustomSticker(stickerId, msg.customSticker);
+      if (custom) rememberCustomSticker(custom);
+      const html = custom ? window.SohbetStickers?.renderCustom(custom) : "";
+      return `<div class="sticker-bubble" title="${escapeHtml(custom?.caption || "Özel çıkartma")}">${html || "✨"}</div>`;
+    }
+    return `<div class="sticker-bubble" title="${escapeHtml(window.SohbetStickers?.label(stickerId) || "Sticker")}">${window.SohbetStickers?.render(stickerId) || ""}</div>`;
   }
   if (msg.type === "image" && (msg.attachment || msg.localUrl)) {
     return `<img class="inline-image" src="${mediaSrc(msg)}" alt="${escapeHtml(msg.attachment?.name || "Fotoğraf")}">${msg.pending ? `<p class="upload-state">Gönderiliyor...</p>` : ""}`;
@@ -763,10 +864,15 @@ function connectSocket() {
       }).catch(() => {});
       if (message.senderId !== state.user.id) {
         haptic([60]);
+        playTone(880, 0.12);
         maybeAutoSpeak(message);
         await api(`/api/chats/${message.chatId}/read`, { method: "POST" }).catch(() => {});
       }
     } else {
+      if (message.senderId !== state.user.id) {
+        haptic([40]);
+        playTone(740, 0.1);
+      }
       OfflineStore.get(`messages:${message.chatId}`).then((cached) => {
         if (!cached) return;
         if (!cached.some((item) => item.id === message.id)) {
@@ -1006,6 +1112,313 @@ function maybeShowNotifyBanner() {
     return;
   }
   banner.hidden = false;
+}
+
+function persistPref(key, value) {
+  localStorage.setItem(key, value);
+}
+
+async function loadMyStickers() {
+  if (!state.user) return;
+  try {
+    const data = await api("/api/stickers");
+    state.myStickers = data.stickers || [];
+    state.myStickers.forEach(rememberCustomSticker);
+  } catch {
+    state.myStickers = state.myStickers || [];
+  }
+}
+
+function cropImageToSticker(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const size = 512;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      const min = Math.min(img.width, img.height);
+      const sx = (img.width - min) / 2;
+      const sy = (img.height - min) / 2;
+      ctx.drawImage(img, sx, sy, min, min, 0, 0, size, size);
+      canvas.toBlob((blob) => {
+        URL.revokeObjectURL(url);
+        if (!blob) reject(new Error("Görsel işlenemedi."));
+        else resolve(blob);
+      }, "image/png");
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Görsel okunamadı."));
+    };
+    img.src = url;
+  });
+}
+
+function makerDraftFromForm() {
+  return {
+    source: $("#maker-source")?.value || "emoji",
+    emoji: $("#maker-emoji")?.value || "❤️",
+    bgFrom: $("#maker-from")?.value || "#0f766e",
+    bgTo: $("#maker-to")?.value || "#115e59",
+    caption: $("#maker-caption")?.value || "",
+    captionPos: $("#maker-caption-pos")?.value || "bottom",
+    shape: $("#maker-shape")?.value || "round",
+    animation: $("#maker-anim")?.value || "bounce",
+    imageUrl: state.makerPreviewUrl || null,
+  };
+}
+
+function paintMakerPreview() {
+  const preview = $("#sticker-maker-preview");
+  if (!preview) return;
+  preview.innerHTML = window.SohbetStickers.renderCustom(makerDraftFromForm());
+}
+
+function openStickerMaker() {
+  if (state.makerPreviewUrl) {
+    URL.revokeObjectURL(state.makerPreviewUrl);
+    state.makerPreviewUrl = null;
+  }
+  state.makerBlob = null;
+  openModal("Çıkartma Yap", `
+    <form id="sticker-maker-form" class="stack-form maker-layout">
+      <div class="maker-preview" id="sticker-maker-preview"></div>
+      <input type="hidden" id="maker-source" value="emoji">
+      <input type="hidden" id="maker-emoji" value="❤️">
+      <input type="hidden" id="maker-from" value="#0f766e">
+      <input type="hidden" id="maker-to" value="#115e59">
+      <input type="hidden" id="maker-caption-pos" value="bottom">
+      <input type="hidden" id="maker-shape" value="round">
+      <input type="hidden" id="maker-anim" value="bounce">
+      <div class="chip-row" id="maker-source-row">
+        <button type="button" class="active" data-maker-source="emoji">Emoji</button>
+        <button type="button" data-maker-source="photo">Fotoğraf</button>
+      </div>
+      <div id="maker-emoji-pane">
+        <div class="maker-emoji-grid" id="maker-emoji-grid">
+          ${EMOJIS.map((emoji) => `<button type="button" data-maker-emoji="${emoji}" class="${emoji === "❤️" ? "active" : ""}">${emoji}</button>`).join("")}
+        </div>
+        <p class="eyebrow" style="margin-top:0.5rem">Arka plan</p>
+        <div class="chip-row" id="maker-gradient-row">
+          ${STICKER_GRADIENTS.map((item, idx) => `<button type="button" class="${idx === 0 ? "active" : ""}" data-from="${item.from}" data-to="${item.to}">${item.label}</button>`).join("")}
+        </div>
+      </div>
+      <div id="maker-photo-pane" hidden>
+        <label>Galeriden veya kameradan seç
+          <input id="maker-photo" type="file" accept="image/*" capture="environment">
+        </label>
+      </div>
+      <label>Yazı (isteğe bağlı)
+        <input id="maker-caption" maxlength="40" placeholder="ör. Seni seviyorum">
+      </label>
+      <div class="chip-row" id="maker-caption-row">
+        <button type="button" data-caption-pos="top">Üst yazı</button>
+        <button type="button" class="active" data-caption-pos="bottom">Alt yazı</button>
+      </div>
+      <p class="eyebrow">Şekil</p>
+      <div class="chip-row" id="maker-shape-row">
+        ${STICKER_SHAPES.map((item, idx) => `<button type="button" class="${idx === 0 ? "active" : ""}" data-shape="${item.id}">${item.label}</button>`).join("")}
+      </div>
+      <p class="eyebrow">Animasyon</p>
+      <div class="chip-row" id="maker-anim-row">
+        ${STICKER_ANIMS.map((item, idx) => `<button type="button" class="${idx === 0 ? "active" : ""}" data-anim="${item.id}">${item.label}</button>`).join("")}
+      </div>
+      <button class="btn primary" type="submit">Çıkartmayı Kaydet</button>
+    </form>
+  `);
+  paintMakerPreview();
+
+  const setActive = (row, btn) => {
+    row.querySelectorAll("button").forEach((el) => el.classList.toggle("active", el === btn));
+  };
+
+  $("#maker-source-row").onclick = (event) => {
+    const btn = event.target.closest("[data-maker-source]");
+    if (!btn) return;
+    setActive($("#maker-source-row"), btn);
+    $("#maker-source").value = btn.dataset.makerSource;
+    $("#maker-emoji-pane").hidden = btn.dataset.makerSource !== "emoji";
+    $("#maker-photo-pane").hidden = btn.dataset.makerSource !== "photo";
+    paintMakerPreview();
+  };
+  $("#maker-emoji-grid").onclick = (event) => {
+    const btn = event.target.closest("[data-maker-emoji]");
+    if (!btn) return;
+    $("#maker-emoji-grid").querySelectorAll("button").forEach((el) => el.classList.toggle("active", el === btn));
+    $("#maker-emoji").value = btn.dataset.makerEmoji;
+    paintMakerPreview();
+  };
+  $("#maker-gradient-row").onclick = (event) => {
+    const btn = event.target.closest("[data-from]");
+    if (!btn) return;
+    setActive($("#maker-gradient-row"), btn);
+    $("#maker-from").value = btn.dataset.from;
+    $("#maker-to").value = btn.dataset.to;
+    paintMakerPreview();
+  };
+  $("#maker-caption").oninput = paintMakerPreview;
+  $("#maker-caption-row").onclick = (event) => {
+    const btn = event.target.closest("[data-caption-pos]");
+    if (!btn) return;
+    setActive($("#maker-caption-row"), btn);
+    $("#maker-caption-pos").value = btn.dataset.captionPos;
+    paintMakerPreview();
+  };
+  $("#maker-shape-row").onclick = (event) => {
+    const btn = event.target.closest("[data-shape]");
+    if (!btn) return;
+    setActive($("#maker-shape-row"), btn);
+    $("#maker-shape").value = btn.dataset.shape;
+    paintMakerPreview();
+  };
+  $("#maker-anim-row").onclick = (event) => {
+    const btn = event.target.closest("[data-anim]");
+    if (!btn) return;
+    setActive($("#maker-anim-row"), btn);
+    $("#maker-anim").value = btn.dataset.anim;
+    paintMakerPreview();
+  };
+  $("#maker-photo").onchange = async () => {
+    const file = $("#maker-photo").files[0];
+    if (!file) return;
+    try {
+      const blob = await cropImageToSticker(file);
+      if (state.makerPreviewUrl) URL.revokeObjectURL(state.makerPreviewUrl);
+      state.makerBlob = blob;
+      state.makerPreviewUrl = URL.createObjectURL(blob);
+      $("#maker-source").value = "photo";
+      paintMakerPreview();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+  $("#sticker-maker-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const draft = makerDraftFromForm();
+    if (draft.source === "photo" && !state.makerBlob) {
+      toast("Önce bir fotoğraf seçin.");
+      return;
+    }
+    const fd = new FormData();
+    fd.append("emoji", draft.source === "emoji" ? draft.emoji : "");
+    fd.append("bgFrom", draft.bgFrom);
+    fd.append("bgTo", draft.bgTo);
+    fd.append("caption", draft.caption);
+    fd.append("captionPos", draft.captionPos);
+    fd.append("shape", draft.shape);
+    fd.append("animation", draft.animation);
+    if (draft.source === "photo" && state.makerBlob) {
+      fd.append("image", state.makerBlob, "cikartma.png");
+    }
+    try {
+      const data = await api("/api/stickers", { method: "POST", body: fd });
+      rememberCustomSticker(data.sticker);
+      state.myStickers = [data.sticker, ...state.myStickers.filter((item) => item.id !== data.sticker.id)];
+      closeModal();
+      toast("Çıkartma kaydedildi.");
+      renderStickerPicker("mine");
+      $("#sticker-picker").hidden = false;
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+}
+
+function openSettings() {
+  const pushOn = state.pushReady && pushPermission() === "granted";
+  openModal("Ayarlar", `
+    <div class="settings-modal">
+      <section class="settings-section">
+        <h3>Görünüm ve Temalar</h3>
+        <label class="toggle-row"><input type="checkbox" id="settings-dark" ${state.theme === "dark" ? "checked" : ""}> Koyu görünüm</label>
+        <div class="theme-grid" id="settings-themes">
+          ${COLOR_THEMES.map((item) => `
+            <button type="button" class="theme-swatch ${item.id === state.colorTheme ? "active" : ""}" data-theme-id="${item.id}">
+              <span class="theme-dot" style="background:${item.swatch}"></span>${item.label}
+            </button>`).join("")}
+        </div>
+        <p class="eyebrow">Sohbet Arka Planı (Duvar Kağıdı)</p>
+        <div class="wallpaper-grid" id="settings-wallpapers">
+          ${WALLPAPERS.map((item) => `
+            <button type="button" class="wallpaper-swatch ${item.id === state.wallpaper ? "active" : ""}" data-wallpaper-id="${item.id}">${item.label}</button>
+          `).join("")}
+        </div>
+      </section>
+      <section class="settings-section">
+        <h3>Bildirimler ve Titreşim</h3>
+        <div class="push-box">
+          <strong>Uygulama Kapalıyken Bildirim</strong>
+          <p id="push-status">${escapeHtml(pushStatusText())}</p>
+          <button type="button" class="btn ${pushOn ? "ghost" : "primary"}" id="push-toggle">${pushOn ? "Bildirimleri Kapat" : "🔔 Bildirimleri Aç"}</button>
+        </div>
+        <label class="toggle-row"><input type="checkbox" id="settings-vibrate" ${state.vibrate ? "checked" : ""}> Titreşim</label>
+        <label class="toggle-row"><input type="checkbox" id="settings-sound" ${state.sound ? "checked" : ""}> Mesaj ve arama sesi</label>
+      </section>
+      <section class="settings-section">
+        <h3>Sesli Okuma ve Çeviri</h3>
+        <label class="toggle-row"><input type="checkbox" id="settings-autospeak" ${state.autoSpeak ? "checked" : ""}> Gelen mesajları otomatik sesli oku</label>
+        <label>Tercih edilen çeviri dili
+          <select id="settings-translate-lang">
+            ${TRANSLATE_LANGS.map((item) => `<option value="${item.id}" ${item.id === state.translateLang ? "selected" : ""}>${item.label}</option>`).join("")}
+          </select>
+        </label>
+      </section>
+      <section class="settings-section">
+        <h3>Hesap ve Uygulama</h3>
+        <button type="button" class="btn ghost" id="settings-profile">Profili Düzenle</button>
+        <button type="button" class="btn ghost" id="settings-install">Uygulamayı Yükle</button>
+        <button type="button" class="btn danger" id="settings-logout">Çıkış Yap</button>
+      </section>
+    </div>
+  `);
+
+  $("#settings-dark").onchange = () => {
+    state.theme = $("#settings-dark").checked ? "dark" : "light";
+    if (state.colorTheme === "amoled" && state.theme === "light") state.colorTheme = "klasik";
+    applyTheme();
+    openSettings();
+  };
+  $("#settings-themes").onclick = (event) => {
+    const btn = event.target.closest("[data-theme-id]");
+    if (!btn) return;
+    state.colorTheme = btn.dataset.themeId;
+    applyTheme();
+    openSettings();
+  };
+  $("#settings-wallpapers").onclick = (event) => {
+    const btn = event.target.closest("[data-wallpaper-id]");
+    if (!btn) return;
+    state.wallpaper = btn.dataset.wallpaperId;
+    applyTheme();
+    openSettings();
+  };
+  $("#push-toggle").onclick = async () => {
+    if (state.pushReady && pushPermission() === "granted") await disablePush();
+    else await enablePush();
+    openSettings();
+  };
+  $("#settings-vibrate").onchange = () => {
+    state.vibrate = $("#settings-vibrate").checked;
+    persistPref("sohbet_vibrate", state.vibrate ? "1" : "0");
+  };
+  $("#settings-sound").onchange = () => {
+    state.sound = $("#settings-sound").checked;
+    persistPref("sohbet_sound", state.sound ? "1" : "0");
+  };
+  $("#settings-autospeak").onchange = () => {
+    state.autoSpeak = $("#settings-autospeak").checked;
+    persistPref("sohbet_autospeak", state.autoSpeak ? "1" : "0");
+  };
+  $("#settings-translate-lang").onchange = () => {
+    state.translateLang = $("#settings-translate-lang").value || "tr";
+    persistPref("sohbet_translate_lang", state.translateLang);
+  };
+  $("#settings-profile").onclick = () => openProfile();
+  $("#settings-install").onclick = () => promptInstall();
+  $("#settings-logout").onclick = () => logout();
 }
 
 function openProfile() {
@@ -1440,6 +1853,7 @@ async function sendSticker(stickerId) {
   const chat = activeChat();
   if (!chat) return;
   const clientId = makeClientId();
+  const custom = findCustomSticker(stickerId);
   const temp = {
     id: clientId,
     clientId,
@@ -1449,6 +1863,7 @@ async function sendSticker(stickerId) {
     type: "sticker",
     body: stickerId,
     stickerId,
+    customSticker: custom,
     pending: true,
     createdAt: Date.now(),
     keepOnFail: true,
@@ -1695,33 +2110,64 @@ async function translateDraft() {
   };
 }
 
-function renderStickerPicker() {
+function renderStickerPicker(activeTab) {
   const root = $("#sticker-picker");
   const catalog = window.SohbetStickers;
   if (!catalog) return;
+  const startTab = activeTab || catalog.categories[0].id;
   root.innerHTML = `
+    <button type="button" class="btn primary sticker-make-btn" id="sticker-make-btn">✨ Çıkartma Yap</button>
     <div class="sticker-tabs">
-      ${catalog.categories.map((cat, idx) => `<button type="button" class="sticker-tab ${idx === 0 ? "active" : ""}" data-sticker-tab="${cat.id}">${escapeHtml(cat.title)}</button>`).join("")}
+      ${catalog.categories.map((cat) => `<button type="button" class="sticker-tab ${cat.id === startTab ? "active" : ""}" data-sticker-tab="${cat.id}">${escapeHtml(cat.title)}</button>`).join("")}
+      <button type="button" class="sticker-tab ${startTab === "mine" ? "active" : ""}" data-sticker-tab="mine">Benim Çıkartmalarım</button>
     </div>
     <div class="sticker-grid" id="sticker-grid"></div>`;
   const show = (id) => {
+    if (id === "mine") {
+      const items = state.myStickers || [];
+      $("#sticker-grid").innerHTML = items.length
+        ? items.map((sticker) => `
+          <div class="custom-sticker-cell">
+            <button type="button" class="sticker-choice" data-sticker-id="${customStickerId(sticker)}" title="${escapeHtml(sticker.caption || "Özel çıkartma")}">
+              ${catalog.renderCustom(sticker)}
+            </button>
+            <button type="button" class="sticker-delete" data-delete-sticker="${sticker.id}" title="Sil" aria-label="Çıkartmayı sil">×</button>
+          </div>`).join("")
+        : `<p class="hero-copy" style="grid-column:1/-1;padding:0.6rem">Henüz özel çıkartman yok. ✨ Çıkartma Yap ile ilkini oluştur.</p>`;
+      return;
+    }
     const cat = catalog.categories.find((item) => item.id === id) || catalog.categories[0];
     $("#sticker-grid").innerHTML = cat.ids.map((stickerId) => `
       <button type="button" class="sticker-choice" data-sticker-id="${stickerId}" title="${escapeHtml(catalog.label(stickerId))}">
         ${catalog.render(stickerId)}
       </button>`).join("");
   };
+  $("#sticker-make-btn").onclick = () => openStickerMaker();
   root.querySelectorAll("[data-sticker-tab]").forEach((btn) => {
     btn.onclick = () => {
       root.querySelectorAll(".sticker-tab").forEach((el) => el.classList.toggle("active", el === btn));
       show(btn.dataset.stickerTab);
     };
   });
-  $("#sticker-grid").onclick = (event) => {
+  $("#sticker-grid").onclick = async (event) => {
+    const del = event.target.closest("[data-delete-sticker]");
+    if (del) {
+      event.preventDefault();
+      event.stopPropagation();
+      try {
+        await api(`/api/stickers/${del.dataset.deleteSticker}`, { method: "DELETE" });
+        state.myStickers = state.myStickers.filter((item) => item.id !== del.dataset.deleteSticker);
+        toast("Çıkartma silindi.");
+        show("mine");
+      } catch (err) {
+        toast(err.message);
+      }
+      return;
+    }
     const btn = event.target.closest("[data-sticker-id]");
     if (btn) sendSticker(btn.dataset.stickerId);
   };
-  show(catalog.categories[0].id);
+  show(startTab);
 }
 
 function openLightbox({ image, video }) {
@@ -1865,7 +2311,8 @@ async function afterLogin(payload) {
   showMessenger();
   updateOfflineUi();
   if (navigator.onLine !== false) connectSocket();
-  await Promise.all([loadChats(), loadUsers()]);
+  await Promise.all([loadChats(), loadUsers(), loadMyStickers()]);
+  renderStickerPicker();
   await refreshPushState();
   maybeShowNotifyBanner();
   reportAppState();
@@ -1984,6 +2431,7 @@ window.SohbetApp = {
   state,
   toast,
   haptic,
+  playTone,
   avatarHtml,
   escapeHtml,
   activeChat,
@@ -2047,10 +2495,13 @@ $("#rail-new-chat").onclick = () => openNewChat().catch((err) => toast(err.messa
 $("#new-group-btn").onclick = () => openNewGroup().catch((err) => toast(err.message));
 $("#open-profile").onclick = openProfile;
 $("#sidebar-profile").onclick = openProfile;
+$("#rail-settings").onclick = openSettings;
+$("#sidebar-settings").onclick = openSettings;
 $("#rail-admin").onclick = () => openAdmin().catch((err) => toast(err.message));
 $("#sidebar-admin").onclick = () => openAdmin().catch((err) => toast(err.message));
 function toggleTheme() {
   state.theme = state.theme === "dark" ? "light" : "dark";
+  if (state.theme === "light" && state.colorTheme === "amoled") state.colorTheme = "klasik";
   applyTheme();
 }
 $("#theme-toggle").onclick = toggleTheme;
@@ -2107,9 +2558,14 @@ $("#emoji-btn").onclick = () => {
   $("#sticker-picker").hidden = true;
   $("#emoji-picker").hidden = !$("#emoji-picker").hidden;
 };
-$("#sticker-btn").onclick = () => {
+$("#sticker-btn").onclick = async () => {
   $("#emoji-picker").hidden = true;
-  $("#sticker-picker").hidden = !$("#sticker-picker").hidden;
+  const picker = $("#sticker-picker");
+  picker.hidden = !picker.hidden;
+  if (!picker.hidden) {
+    await loadMyStickers().catch(() => {});
+    renderStickerPicker();
+  }
 };
 $("#emoji-picker").onclick = (event) => {
   const btn = event.target.closest("[data-emoji]");

@@ -115,11 +115,30 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS custom_stickers (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('photo', 'emoji')),
+  image_path TEXT,
+  image_mime TEXT,
+  emoji TEXT NOT NULL DEFAULT '',
+  bg_from TEXT NOT NULL DEFAULT '#0f766e',
+  bg_to TEXT NOT NULL DEFAULT '#115e59',
+  caption TEXT NOT NULL DEFAULT '',
+  caption_pos TEXT NOT NULL DEFAULT 'bottom' CHECK (caption_pos IN ('top', 'bottom')),
+  shape TEXT NOT NULL DEFAULT 'round' CHECK (shape IN ('round', 'square', 'heart', 'star')),
+  animation TEXT NOT NULL DEFAULT 'bounce' CHECK (animation IN ('bounce', 'pulse', 'shake', 'spin', 'glow', 'rainbow')),
+  deleted_at INTEGER,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_messages_chat_created ON messages(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_members_user ON chat_members(user_id);
 CREATE INDEX IF NOT EXISTS idx_users_handle ON users(handle);
 CREATE INDEX IF NOT EXISTS idx_invites_code ON invite_codes(code);
 CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id);
+CREATE INDEX IF NOT EXISTS idx_custom_stickers_user ON custom_stickers(user_id, created_at);
 `);
 
 function columnNames(table) {

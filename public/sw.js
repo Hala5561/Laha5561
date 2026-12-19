@@ -1,4 +1,4 @@
-const CACHE = "sohbet-shell-v2";
+const CACHE = "sohbet-shell-v3";
 const PRECACHE = [
   "/",
   "/index.html",
