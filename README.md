@@ -70,7 +70,12 @@ Davet kodları, üyeler, sohbetler ve mesajlar `data/sohbet.db` dosyasında tutu
 - Birebir sohbet ve grup sohbeti
 - Anlık mesaj, yazıyor..., çevrimiçi ve son görülme
 - Gönderildi / iletildi / okundu işaretleri ve okunmamış sayısı
-- Emoji, fotoğraf ve dosya gönderimi
+- Emoji, fotoğraf, video, sesli mesaj, sticker ve dosya gönderimi
+- Birebir görüntülü ve sesli arama
+- Yazıyor / ses kaydediyor göstergeleri
+- Gelen mesajı sesli dinleme
+- Anahtarsız yabancı dil çevirisi
+- Ana ekrana eklenebilir uygulama (PWA)
 - Mesaja yanıt verme ve kendi mesajını silme
 - Sohbet, kişi ve mesaj arama
 - Açık / koyu tema
@@ -106,4 +111,4 @@ Sunucu çalışırken:
 npm run smoke
 ```
 
-Bu komut girişi, davet kodunu, sohbet oluşturmayı, mesajı, dosya yüklemeyi ve yetkisiz kaydı kontrol eder.
+Bu komut girişi, davet kodunu, sohbet oluşturmayı, mesajı, fotoğraf/video/ses yüklemeyi, HTTP Range oynatmayı, sticker kaydını, yazıyor/kayıt olaylarını, arama sinyalini, PWA dosyalarını, çeviri doğrulamasını ve yetkisiz kaydı kontrol eder.

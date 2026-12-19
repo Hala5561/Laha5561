@@ -4,8 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0f766e" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Sohbet" />
     <title>Sohbet</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -79,6 +85,7 @@
           <button type="button" class="rail-btn" id="rail-new-chat" title="Yeni Sohbet">＋</button>
           <button type="button" class="rail-btn" id="rail-admin" title="Aile Yönetimi" hidden>🛡</button>
           <div class="rail-spacer"></div>
+          <button type="button" class="rail-btn install-btn" id="rail-install" title="Uygulamayı Yükle" hidden>⬇</button>
           <button type="button" class="rail-btn" id="theme-toggle" title="Tema">◐</button>
           <button type="button" class="rail-btn" id="logout-btn" title="Çıkış Yap">⎋</button>
         </aside>
@@ -96,6 +103,7 @@
               <button type="button" class="icon-btn sidebar-admin" id="sidebar-admin" title="Aile Yönetimi" hidden>🛡 Yönetim</button>
               <button type="button" class="icon-btn sidebar-mobile-only" id="sidebar-theme" title="Tema" aria-label="Tema">◐</button>
               <button type="button" class="icon-btn sidebar-mobile-only" id="sidebar-logout" title="Çıkış Yap" aria-label="Çıkış Yap">Çıkış</button>
+              <button type="button" class="icon-btn install-btn" id="sidebar-install" hidden>Yükle</button>
               <button type="button" class="icon-btn" id="new-chat-btn" title="Yeni Sohbet">Yeni</button>
               <button type="button" class="icon-btn" id="new-group-btn" title="Yeni Grup">Grup</button>
             </div>
@@ -125,14 +133,19 @@
                   <small id="chat-status"> </small>
                 </span>
               </button>
-              <button type="button" class="icon-btn" id="chat-search-btn" title="Sohbette ara">Ara</button>
-              <button type="button" class="icon-btn" id="chat-info-btn" title="Bilgi">Bilgi</button>
+              <button type="button" class="icon-btn call-action" id="voice-call-btn" title="Sesli arama" hidden>📞</button>
+              <button type="button" class="icon-btn call-action" id="video-call-btn" title="Görüntülü arama" hidden>📹</button>
+              <button type="button" class="icon-btn" id="chat-search-btn" title="Sohbette ara" aria-label="Sohbette ara"><span class="desktop-label">Ara</span><span class="mobile-label">⌕</span></button>
+              <button type="button" class="icon-btn" id="chat-info-btn" title="Bilgi" aria-label="Bilgi"><span class="desktop-label">Bilgi</span><span class="mobile-label">ℹ</span></button>
             </header>
             <div class="inline-search" id="message-search-wrap" hidden>
               <input id="message-search" type="search" placeholder="Bu sohbette ara" />
             </div>
             <div id="message-list" class="message-list"></div>
-            <div id="typing-bar" class="typing-bar" hidden></div>
+            <div id="typing-bar" class="typing-bar" hidden>
+              <span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span id="typing-label"></span>
+            </div>
             <div id="reply-bar" class="reply-bar" hidden>
               <div>
                 <strong id="reply-name"></strong>
@@ -141,14 +154,25 @@
               <button type="button" class="icon-btn" id="cancel-reply">×</button>
             </div>
             <div id="attach-preview" class="attach-preview" hidden></div>
+            <div id="record-bar" class="record-bar" hidden>
+              <span class="record-pulse" aria-hidden="true"></span>
+              <strong id="record-timer">0:00</strong>
+              <span>Kaydediliyor...</span>
+              <button type="button" class="btn ghost" id="record-cancel">İptal</button>
+              <button type="button" class="btn primary" id="record-send">Gönder</button>
+            </div>
             <form id="composer" class="composer">
               <button type="button" class="icon-btn" id="emoji-btn" title="Emoji">☺</button>
-              <button type="button" class="icon-btn" id="attach-btn" title="Dosya ekle">📎</button>
-              <input id="file-input" type="file" hidden accept="image/*,.pdf,.txt,.doc,.docx,.xls,.xlsx" />
+              <button type="button" class="icon-btn" id="sticker-btn" title="Sticker">★</button>
+              <button type="button" class="icon-btn" id="attach-btn" title="Fotoğraf veya video ekle">📎</button>
+              <input id="file-input" type="file" hidden accept="image/*,video/*,.mp4,.webm,.mov,.pdf,.txt,.doc,.docx,.xls,.xlsx" />
               <textarea id="message-input" rows="1" maxlength="4000" placeholder="Mesaj yazın..."></textarea>
+              <button type="button" class="icon-btn" id="mic-btn" title="Sesli mesaj">🎤</button>
+              <button type="button" class="icon-btn" id="translate-draft-btn" title="Yazdığınız metni çevir">🌐</button>
               <button type="submit" class="btn primary send-btn">Gönder</button>
             </form>
             <div id="emoji-picker" class="emoji-picker" hidden></div>
+            <div id="sticker-picker" class="sticker-picker" hidden></div>
           </div>
         </main>
       </section>
@@ -157,11 +181,20 @@
     <div id="modal-root"></div>
     <div id="lightbox" class="lightbox" hidden>
       <button type="button" class="lightbox-close" id="lightbox-close">Kapat</button>
-      <img id="lightbox-image" alt="Görsel" />
+      <img id="lightbox-image" alt="Görsel" hidden />
+      <video id="lightbox-video" controls playsinline hidden></video>
     </div>
+    <div id="call-overlay" class="call-overlay" hidden></div>
     <div id="toast" class="toast" hidden></div>
+    <div id="install-banner" class="install-banner" hidden>
+      <span>Sohbet’i ana ekrana ekleyin.</span>
+      <button type="button" class="btn primary" id="install-banner-btn">Uygulamayı Yükle</button>
+      <button type="button" class="icon-btn" id="install-banner-close">×</button>
+    </div>
 
     <script src="/socket.io/socket.io.js"></script>
+    <script src="/stickers.js"></script>
+    <script src="/calls.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

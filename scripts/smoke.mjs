@@ -1,3 +1,9 @@
+import { spawnSync } from "child_process";
+import { mkdtempSync, readFileSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { io } from "socket.io-client";
+
 const BASE = process.env.BASE_URL || "http://127.0.0.1:3000";
 
 function assert(condition, message) {
@@ -160,6 +166,133 @@ async function main() {
     headers: { Authorization: `Bearer ${admin.token}` },
   });
   assert(fileRes.ok, "Yüklenen görsel okunamadı");
+  assert((fileRes.headers.get("content-type") || "").includes("image/png"), "Görsel Content-Type hatalı");
+  assert((fileRes.headers.get("cache-control") || "").includes("immutable"), "Görsel önbellek başlığı yok");
+
+  const mediaDir = mkdtempSync(join(tmpdir(), "sohbet-smoke-"));
+  const videoPath = join(mediaDir, "klip.mp4");
+  const audioPath = join(mediaDir, "sesli-mesaj.webm");
+  const videoGen = spawnSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "color=c=teal:s=160x120:d=1", "-pix_fmt", "yuv420p", videoPath], { encoding: "utf8" });
+  const audioGen = spawnSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "libopus", audioPath], { encoding: "utf8" });
+  assert(videoGen.status === 0, `Test videosu üretilemedi: ${videoGen.stderr}`);
+  assert(audioGen.status === 0, `Test sesi üretilemedi: ${audioGen.stderr}`);
+
+  const videoForm = new FormData();
+  videoForm.append("body", "Video ektedir");
+  videoForm.append("file", new Blob([readFileSync(videoPath)], { type: "video/mp4" }), "klip.mp4");
+  const videoUp = await req(`/api/chats/${direct.data.chat.id}/messages`, {
+    method: "POST",
+    token: admin.token,
+    form: videoForm,
+  });
+  assert(videoUp.res.status === 201, `Video yüklenemedi: ${videoUp.data.error}`);
+  assert(videoUp.data.message.type === "video", "Video mesaj tipi hatalı");
+
+  const rangeRes = await fetch(`${BASE}${videoUp.data.message.attachment.url}`, {
+    headers: { Authorization: `Bearer ${admin.token}`, Range: "bytes=0-31" },
+  });
+  assert(rangeRes.status === 206, `Video Range yanıtı 206 olmalı, gelen: ${rangeRes.status}`);
+  assert((rangeRes.headers.get("content-type") || "").includes("video/mp4"), "Video Content-Type hatalı");
+  assert((rangeRes.headers.get("accept-ranges") || "").includes("bytes"), "Accept-Ranges yok");
+  assert((rangeRes.headers.get("content-range") || "").startsWith("bytes 0-31/"), "Content-Range hatalı");
+  assert((rangeRes.headers.get("cache-control") || "").includes("max-age=31536000"), "Video önbellek başlığı yok");
+
+  const audioForm = new FormData();
+  audioForm.append("file", new Blob([readFileSync(audioPath)], { type: "audio/webm" }), "sesli-mesaj.webm");
+  const audioUp = await req(`/api/chats/${direct.data.chat.id}/messages`, {
+    method: "POST",
+    token: admin.token,
+    form: audioForm,
+  });
+  assert(audioUp.res.status === 201, `Ses yüklenemedi: ${audioUp.data.error}`);
+  assert(audioUp.data.message.type === "audio", "Ses mesaj tipi hatalı");
+  const audioRange = await fetch(`${BASE}${audioUp.data.message.attachment.url}`, {
+    headers: { Authorization: `Bearer ${admin.token}`, Range: "bytes=0-15" },
+  });
+  assert(audioRange.status === 206, `Ses Range yanıtı 206 olmalı, gelen: ${audioRange.status}`);
+  assert((audioRange.headers.get("content-type") || "").includes("audio/"), "Ses Content-Type hatalı");
+
+  const stickerForm = new FormData();
+  stickerForm.append("stickerId", "heart");
+  const stickerUp = await req(`/api/chats/${direct.data.chat.id}/messages`, {
+    method: "POST",
+    token: admin.token,
+    form: stickerForm,
+  });
+  assert(stickerUp.res.status === 201, `Sticker gönderilemedi: ${stickerUp.data.error}`);
+  assert(stickerUp.data.message.type === "sticker", "Sticker tipi hatalı");
+
+  const chatsAfter = await req("/api/chats", { token: registered.data.token });
+  const previewChat = chatsAfter.data.chats.find((chat) => chat.id === direct.data.chat.id);
+  assert(previewChat?.lastMessage?.body === "Sticker", "Sohbet listesinde Sticker önizlemesi yok");
+
+  const manifest = await fetch(`${BASE}/manifest.webmanifest`);
+  const sw = await fetch(`${BASE}/sw.js`);
+  const icon = await fetch(`${BASE}/icons/icon-192.png`);
+  assert(manifest.ok, "Manifest sunulamadı");
+  assert(sw.ok, "Service worker sunulamadı");
+  assert(icon.ok, "PWA ikonu sunulamadı");
+  const manifestJson = await manifest.json();
+  assert(manifestJson.name === "Sohbet" && manifestJson.display === "standalone", "Manifest içeriği hatalı");
+
+  await new Promise((resolve, reject) => {
+    const a = io(BASE, { auth: { token: admin.token } });
+    const b = io(BASE, { auth: { token: registered.data.token } });
+    const timer = setTimeout(() => {
+      a.close();
+      b.close();
+      reject(new Error("WebSocket zaman aşımı"));
+    }, 8000);
+    let ready = 0;
+    const done = (err) => {
+      clearTimeout(timer);
+      a.close();
+      b.close();
+      if (err) reject(err);
+      else resolve();
+    };
+    const maybeStart = () => {
+      ready += 1;
+      if (ready < 2) return;
+      b.once("typing", (payload) => {
+        try {
+          assert(payload.isTyping === true && payload.kind === "recording", "Kayıt göstergesi gelmedi");
+        } catch (err) {
+          done(err);
+          return;
+        }
+        b.once("call:incoming", (call) => {
+          try {
+            assert(call.kind === "video" && call.from?.displayName, "Gelen arama sinyali yok");
+          } catch (err) {
+            done(err);
+            return;
+          }
+          b.emit("call:accept", { callId: call.callId });
+        });
+        a.once("call:accepted", (accepted) => {
+          a.emit("call:offer", { callId: accepted.callId, sdp: { type: "offer", sdp: "v=0" } });
+        });
+        b.once("call:offer", (offer) => {
+          try {
+            assert(offer.sdp?.type === "offer", "Offer iletilmedi");
+          } catch (err) {
+            done(err);
+            return;
+          }
+          b.emit("call:hangup", { callId: offer.callId });
+          done();
+        });
+        a.emit("call:invite", { chatId: direct.data.chat.id, kind: "video", callId: `smoke-${Date.now()}` });
+      });
+      a.emit("typing", { chatId: direct.data.chat.id, isTyping: true, kind: "recording" });
+    };
+    a.on("connect", maybeStart);
+    b.on("connect", maybeStart);
+    a.on("connect_error", (err) => done(err));
+    b.on("connect_error", (err) => done(err));
+  });
+  rmSync(mediaDir, { recursive: true, force: true });
 
   const inbox = await req(`/api/chats/${direct.data.chat.id}/messages`, {
     token: registered.data.token,
@@ -175,6 +308,28 @@ async function main() {
 
   const forbidden = await req("/api/admin/overview", { token: member.token });
   assert(forbidden.res.status === 403, "Üye yönetici paneline girmemeli");
+
+  const unauthTranslate = await req("/api/translate", { method: "POST", body: { text: "Hello" } });
+  assert(unauthTranslate.res.status === 401, "Çeviri oturum istemeli");
+  const emptyTranslate = await req("/api/translate", { method: "POST", token: admin.token, body: { text: "  " } });
+  assert(emptyTranslate.res.status === 400, "Boş çeviri reddedilmeli");
+  const badLang = await req("/api/translate", {
+    method: "POST",
+    token: admin.token,
+    body: { text: "Hello", targetLang: "xx" },
+  });
+  assert(badLang.res.status === 400, "Geçersiz dil reddedilmeli");
+  const translated = await req("/api/translate", {
+    method: "POST",
+    token: admin.token,
+    body: { text: "Good morning", targetLang: "tr", sourceLang: "en" },
+  });
+  if (translated.res.ok) {
+    assert(translated.data.translatedText, "Çeviri metni boş");
+  } else {
+    assert(translated.res.status === 503, `Çeviri beklenmeyen durum: ${translated.res.status}`);
+    assert(String(translated.data.error || "").length > 0, "Çeviri hata mesajı yok");
+  }
 
   console.log("Duman testi başarılı");
 }

@@ -4,6 +4,23 @@ const EMOJIS = [
   "🌹","🌸","☀️","🌙","⭐","☕","🍀","🎁","🏠","👨‍👩‍👧‍👦","🫶","✅","📌","📷","📎","🎵",
 ];
 
+const TRANSLATE_LANGS = [
+  { id: "tr", label: "Türkçe" },
+  { id: "en", label: "İngilizce" },
+  { id: "de", label: "Almanca" },
+  { id: "ar", label: "Arapça" },
+  { id: "fr", label: "Fransızca" },
+  { id: "ru", label: "Rusça" },
+  { id: "es", label: "İspanyolca" },
+  { id: "it", label: "İtalyanca" },
+  { id: "nl", label: "Hollandaca" },
+];
+
+const PHOTO_LIMIT = 10 * 1024 * 1024;
+const VIDEO_LIMIT = 25 * 1024 * 1024;
+const AUDIO_LIMIT = 10 * 1024 * 1024;
+const FILE_LIMIT = 8 * 1024 * 1024;
+
 const state = {
   user: null,
   token: localStorage.getItem("sohbet_token") || "",
@@ -13,12 +30,28 @@ const state = {
   messages: [],
   replyTo: null,
   file: null,
+  previewUrl: null,
   typing: {},
   socket: null,
   theme: localStorage.getItem("sohbet_theme") || "light",
   authTab: "login",
   needsSetup: false,
   demoEnabled: false,
+  vibrate: localStorage.getItem("sohbet_vibrate") !== "0",
+  autoSpeak: localStorage.getItem("sohbet_autospeak") === "1",
+  translateLang: localStorage.getItem("sohbet_translate_lang") || "tr",
+  translations: {},
+  sending: false,
+  speakingId: null,
+  deferredInstall: null,
+};
+
+const recorder = {
+  media: null,
+  recorder: null,
+  chunks: [],
+  startedAt: 0,
+  timer: null,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -31,6 +64,11 @@ function toast(text) {
   el.hidden = false;
   clearTimeout(toast._t);
   toast._t = setTimeout(() => { el.hidden = true; }, 2600);
+}
+
+function haptic(pattern) {
+  if (!state.vibrate) return;
+  try { navigator.vibrate?.(pattern); } catch { /* unsupported */ }
 }
 
 function applyTheme() {
@@ -102,10 +140,26 @@ function formatLastSeen(ts) {
   return `Son görülme ${date.toLocaleDateString("tr-TR")} ${formatTime(ts)}`;
 }
 
+function formatClock(seconds) {
+  const total = Math.max(0, Math.floor(seconds || 0));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
 function receiptLabel(receipt) {
   if (receipt === "read") return "✓✓";
   if (receipt === "delivered") return "✓✓";
   return "✓";
+}
+
+function previewLabel(msg) {
+  if (!msg) return "";
+  if (msg.deleted) return "Bu mesaj silindi";
+  if (msg.type === "image") return "Fotoğraf";
+  if (msg.type === "video") return "Video";
+  if (msg.type === "audio") return "🎤 Sesli mesaj";
+  if (msg.type === "sticker") return "Sticker";
+  if (msg.type === "file") return msg.attachment?.name || "Dosya";
+  return msg.body || "";
 }
 
 async function api(path, options = {}) {
@@ -159,6 +213,18 @@ function activeChat() {
   return state.chats.find((chat) => chat.id === state.activeChatId) || null;
 }
 
+function typingInfo(chatId) {
+  return state.typing[chatId] || null;
+}
+
+function typingText(chat, info) {
+  if (!info) return "";
+  if (info.kind === "recording") {
+    return chat?.type === "group" ? `${info.displayName} ses kaydediyor...` : "ses kaydediyor...";
+  }
+  return chat?.type === "group" ? `${info.displayName} yazıyor...` : "yazıyor...";
+}
+
 function renderChatList() {
   const q = $("#chat-search").value.trim().toLocaleLowerCase("tr-TR");
   const list = $("#chat-list");
@@ -180,9 +246,9 @@ function renderChatList() {
   }
 
   const chatHtml = chats.map((chat) => {
-    const typing = state.typing[chat.id];
+    const typing = typingInfo(chat.id);
     const preview = typing
-      ? "yazıyor..."
+      ? typingText(chat, typing)
       : chat.lastMessage
         ? `${chat.lastMessage.senderId === state.user.id ? "Siz: " : ""}${chat.lastMessage.body}`
         : "Henüz mesaj yok";
@@ -192,7 +258,7 @@ function renderChatList() {
         ${avatarHtml(person)}
         <span class="meta">
           <strong>${escapeHtml(chat.name)}</strong>
-          <p>${escapeHtml(preview)}</p>
+          <p class="${typing ? "typing-preview" : ""}">${escapeHtml(preview)}</p>
         </span>
         <span class="chat-side">
           <div>${chat.lastMessage ? formatTime(chat.lastMessage.createdAt) : ""}</div>
@@ -218,11 +284,45 @@ function renderChatList() {
 
 function chatStatusText(chat) {
   if (!chat) return "";
-  const typing = state.typing[chat.id];
-  if (typing) return `${typing} yazıyor...`;
+  const typing = typingInfo(chat.id);
+  if (typing) return typingText(chat, typing);
   if (chat.type === "group") return `${chat.members.length} üye`;
   if (chat.peer?.online) return "Çevrimiçi";
   return formatLastSeen(chat.peer?.lastSeen);
+}
+
+function mediaSrc(msg) {
+  return msg.localUrl || msg.attachment?.url || "";
+}
+
+function renderMedia(msg) {
+  if (msg.deleted) return `<p><em>Bu mesaj silindi</em></p>`;
+  if (msg.type === "sticker") {
+    return `<div class="sticker-bubble" title="${escapeHtml(window.SohbetStickers?.label(msg.stickerId || msg.body) || "Sticker")}">${window.SohbetStickers?.render(msg.stickerId || msg.body) || ""}</div>`;
+  }
+  if (msg.type === "image" && (msg.attachment || msg.localUrl)) {
+    return `<img class="inline-image" src="${mediaSrc(msg)}" alt="${escapeHtml(msg.attachment?.name || "Fotoğraf")}">${msg.pending ? `<p class="upload-state">Gönderiliyor...</p>` : ""}`;
+  }
+  if (msg.type === "video" && (msg.attachment || msg.localUrl)) {
+    return `<div class="video-wrap">
+      <video class="inline-video" src="${mediaSrc(msg)}" controls playsinline preload="metadata"></video>
+      <button type="button" class="media-expand" data-video-src="${mediaSrc(msg)}">Büyüt</button>
+      ${msg.pending ? `<p class="upload-state">Gönderiliyor...</p>` : ""}
+    </div>`;
+  }
+  if (msg.type === "audio" && (msg.attachment || msg.localUrl)) {
+    return `<div class="voice-player" data-audio-src="${mediaSrc(msg)}">
+      <button type="button" class="voice-play" aria-label="Oynat">▶</button>
+      <input class="voice-seek" type="range" min="0" max="100" value="0" />
+      <span class="voice-time">0:00</span>
+      <audio preload="metadata" src="${mediaSrc(msg)}"></audio>
+      ${msg.pending ? `<p class="upload-state">Gönderiliyor...</p>` : ""}
+    </div>`;
+  }
+  if (msg.attachment) {
+    return `<a class="file-card" href="${msg.attachment.url}" target="_blank" rel="noopener">📎 ${escapeHtml(msg.attachment.name || "Dosya")}</a>`;
+  }
+  return "";
 }
 
 function renderConversation() {
@@ -230,6 +330,7 @@ function renderConversation() {
   $("#empty-state").hidden = Boolean(chat);
   $("#chat-pane").hidden = !chat;
   messenger.classList.toggle("chat-open", Boolean(chat));
+  window.SohbetCalls?.updateHeaderButtons();
   if (!chat) return;
 
   $("#chat-title").textContent = chat.name;
@@ -243,48 +344,65 @@ function renderConversation() {
     const day = formatDay(msg.createdAt);
     const chip = day !== lastDay ? `<div class="day-chip">${escapeHtml(day)}</div>` : "";
     lastDay = day;
-    if (msg.type === "system") {
+    if (msg.type === "system" || msg.type === "call") {
       return `${chip}<div class="bubble-row system"><div class="bubble system">${escapeHtml(msg.body)}</div></div>`;
     }
     const mine = msg.senderId === state.user.id;
     const quote = msg.replyTo
-      ? `<div class="quote"><strong>${escapeHtml(msg.replyTo.senderName)}</strong><p>${escapeHtml(msg.replyTo.deleted ? "Bu mesaj silindi" : msg.replyTo.body || (msg.replyTo.type === "image" ? "Fotoğraf" : "Dosya"))}</p></div>`
+      ? `<div class="quote"><strong>${escapeHtml(msg.replyTo.senderName)}</strong><p>${escapeHtml(previewLabel(msg.replyTo))}</p></div>`
       : "";
-    let content = "";
-    if (msg.deleted) content = `<p><em>Bu mesaj silindi</em></p>`;
-    else {
-      if (msg.attachment && msg.type === "image") {
-        content += `<img class="inline-image" src="${msg.attachment.url}" alt="${escapeHtml(msg.attachment.name || "Fotoğraf")}">`;
-      } else if (msg.attachment) {
-        content += `<a class="file-card" href="${msg.attachment.url}" target="_blank" rel="noopener">📎 ${escapeHtml(msg.attachment.name || "Dosya")}</a>`;
-      }
-      if (msg.body) content += `<p>${escapeHtml(msg.body)}</p>`;
-    }
-    const checks = mine && !msg.deleted
+    let content = renderMedia(msg);
+    if (!msg.deleted && msg.body && msg.type !== "sticker") content += `<p>${escapeHtml(msg.body)}</p>`;
+    const tools = !msg.deleted && msg.type === "text" && msg.body
+      ? `<div class="bubble-tools">
+          <button type="button" class="speak-btn" data-speak="${msg.id}" title="${state.speakingId === msg.id ? "Durdur" : "Dinle"}">${state.speakingId === msg.id ? "⏹ Durdur" : "🔊 Dinle"}</button>
+          <button type="button" class="translate-btn" data-translate="${msg.id}">🌐 Çevir</button>
+        </div>`
+      : "";
+    const translated = state.translations[msg.id];
+    const translationHtml = translated && !translated.hidden
+      ? `<div class="translation-box">
+          <small>Çeviri · ${escapeHtml(TRANSLATE_LANGS.find((item) => item.id === translated.lang)?.label || translated.lang)}</small>
+          <p>${escapeHtml(translated.text)}</p>
+          <div class="bubble-tools">
+            <button type="button" class="translate-btn" data-translate-hide="${msg.id}">Gizle</button>
+            <select data-translate-lang="${msg.id}">
+              ${TRANSLATE_LANGS.map((item) => `<option value="${item.id}" ${item.id === translated.lang ? "selected" : ""}>${item.label}</option>`).join("")}
+            </select>
+          </div>
+        </div>`
+      : translated?.hidden
+        ? `<button type="button" class="translate-btn" data-translate="${msg.id}">Çeviriyi göster</button>`
+        : "";
+    const checks = mine && !msg.deleted && !msg.pending
       ? `<span class="checks ${msg.receipt === "read" ? "read" : ""}" title="${msg.receipt === "read" ? "Okundu" : msg.receipt === "delivered" ? "İletildi" : "Gönderildi"}">${receiptLabel(msg.receipt)}</span>`
       : "";
-    const actions = msg.deleted
+    const actions = msg.deleted || msg.pending
       ? ""
       : `<div class="msg-actions">
           <button type="button" data-reply="${msg.id}">Yanıtla</button>
           ${mine ? `<button type="button" data-delete="${msg.id}">Sil</button>` : ""}
         </div>`;
+    const stickerClass = msg.type === "sticker" ? " sticker-wrap" : "";
     return `${chip}
       <div class="bubble-row ${mine ? "mine" : ""}">
-        <div class="bubble">
+        <div class="bubble${stickerClass}">
           ${!mine && chat.type === "group" ? `<div class="sender-name">${escapeHtml(msg.senderName)}</div>` : ""}
           ${quote}
           ${content}
+          ${tools}
+          ${translationHtml}
           <div class="bubble-meta"><span>${formatTime(msg.createdAt)}</span>${checks}</div>
           ${actions}
         </div>
       </div>`;
   }).join("");
   list.scrollTop = list.scrollHeight;
+  bindVoicePlayers();
 
-  const typing = state.typing[chat.id];
+  const typing = typingInfo(chat.id);
   $("#typing-bar").hidden = !typing;
-  $("#typing-bar").textContent = typing ? `${typing} yazıyor...` : "";
+  $("#typing-label").textContent = typing ? typingText(chat, typing) : "";
 }
 
 function renderReplyBar() {
@@ -295,9 +413,14 @@ function renderReplyBar() {
   }
   bar.hidden = false;
   $("#reply-name").textContent = state.replyTo.senderName;
-  $("#reply-text").textContent = state.replyTo.deleted
-    ? "Bu mesaj silindi"
-    : state.replyTo.body || (state.replyTo.type === "image" ? "Fotoğraf" : "Dosya");
+  $("#reply-text").textContent = previewLabel(state.replyTo);
+}
+
+function revokePreview() {
+  if (state.previewUrl) {
+    URL.revokeObjectURL(state.previewUrl);
+    state.previewUrl = null;
+  }
 }
 
 function renderAttachPreview() {
@@ -308,9 +431,14 @@ function renderAttachPreview() {
     return;
   }
   box.hidden = false;
-  box.innerHTML = `<p>${escapeHtml(state.file.name)}</p><button type="button" class="icon-btn" id="clear-file">Kaldır</button>`;
+  const kind = classifyLocalFile(state.file);
+  let preview = `<p>${escapeHtml(state.file.name)}</p>`;
+  if (kind === "image" && state.previewUrl) preview = `<img src="${state.previewUrl}" alt=""><p>${escapeHtml(state.file.name)}</p>`;
+  if (kind === "video" && state.previewUrl) preview = `<video src="${state.previewUrl}" muted playsinline preload="metadata"></video><p>${escapeHtml(state.file.name)}</p>`;
+  box.innerHTML = `${preview}<button type="button" class="icon-btn" id="clear-file">Kaldır</button>`;
   $("#clear-file").onclick = () => {
     state.file = null;
+    revokePreview();
     $("#file-input").value = "";
     renderAttachPreview();
   };
@@ -340,7 +468,9 @@ async function openChat(chatId) {
   state.activeChatId = chatId;
   state.replyTo = null;
   state.file = null;
+  revokePreview();
   $("#emoji-picker").hidden = true;
+  $("#sticker-picker").hidden = true;
   $("#message-search-wrap").hidden = true;
   $("#message-search").value = "";
   renderReplyBar();
@@ -360,14 +490,74 @@ async function startDirect(userId) {
   await openChat(data.chat.id);
 }
 
+function speechSupported() {
+  return typeof window.speechSynthesis !== "undefined" && typeof window.SpeechSynthesisUtterance !== "undefined";
+}
+
+function pickTurkishVoice() {
+  if (!speechSupported()) return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  return voices.find((voice) => voice.lang === "tr-TR")
+    || voices.find((voice) => String(voice.lang || "").toLowerCase().startsWith("tr"))
+    || null;
+}
+
+function stopSpeech() {
+  if (!speechSupported()) return;
+  window.speechSynthesis.cancel();
+  state.speakingId = null;
+}
+
+function speakText(text, messageId) {
+  if (!speechSupported()) {
+    toast("Bu cihazda sesli okuma desteklenmiyor.");
+    return;
+  }
+  if (state.speakingId === messageId) {
+    stopSpeech();
+    renderConversation();
+    return;
+  }
+  stopSpeech();
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = "tr-TR";
+  const voice = pickTurkishVoice();
+  if (voice) utter.voice = voice;
+  utter.onend = () => {
+    if (state.speakingId === messageId) {
+      state.speakingId = null;
+      renderConversation();
+    }
+  };
+  utter.onerror = () => {
+    state.speakingId = null;
+  };
+  state.speakingId = messageId;
+  window.speechSynthesis.speak(utter);
+  renderConversation();
+}
+
+function maybeAutoSpeak(message) {
+  if (!state.autoSpeak || message.senderId === state.user.id) return;
+  if (message.chatId !== state.activeChatId) return;
+  if (message.type !== "text" || !message.body || message.deleted) return;
+  speakText(`${message.senderName}: ${message.body}`, message.id);
+}
+
 function connectSocket() {
   disconnectSocket();
   state.socket = io({ auth: { token: state.token } });
+  window.SohbetCalls?.bindSocket(state.socket);
   state.socket.on("message:new", async (message) => {
     if (message.chatId === state.activeChatId) {
+      if (message.senderId === state.user.id) {
+        state.messages = state.messages.filter((item) => !item.pending);
+      }
       if (!state.messages.some((item) => item.id === message.id)) state.messages.push(message);
       renderConversation();
       if (message.senderId !== state.user.id) {
+        haptic([60]);
+        maybeAutoSpeak(message);
         await api(`/api/chats/${message.chatId}/read`, { method: "POST" });
       }
     }
@@ -381,8 +571,8 @@ function connectSocket() {
     state.messages = state.messages.map((item) => (item.id === messageId ? { ...item, receipt } : item));
     renderConversation();
   });
-  state.socket.on("typing", ({ chatId, displayName, isTyping }) => {
-    if (isTyping) state.typing[chatId] = displayName;
+  state.socket.on("typing", ({ chatId, displayName, isTyping, kind }) => {
+    if (isTyping) state.typing[chatId] = { displayName, kind: kind === "recording" ? "recording" : "typing" };
     else delete state.typing[chatId];
     renderChatList();
     if (chatId === state.activeChatId) renderConversation();
@@ -407,6 +597,7 @@ function connectSocket() {
 }
 
 function disconnectSocket() {
+  stopSpeech();
   if (state.socket) {
     state.socket.disconnect();
     state.socket = null;
@@ -503,6 +694,13 @@ function openProfile() {
       <label>Görünen ad<input name="displayName" value="${escapeHtml(state.user.displayName)}" maxlength="40"></label>
       <label>Hakkımda<textarea name="bio" maxlength="140" rows="3">${escapeHtml(state.user.bio || "")}</textarea></label>
       <label>Avatar yükle<input name="avatar" type="file" accept="image/*"></label>
+      <label class="toggle-row"><input type="checkbox" name="vibrate" ${state.vibrate ? "checked" : ""}> Titreşim</label>
+      <label class="toggle-row"><input type="checkbox" name="autoSpeak" ${state.autoSpeak ? "checked" : ""}> Gelen mesajları otomatik sesli oku</label>
+      <label>Çeviri hedef dili
+        <select name="translateLang">
+          ${TRANSLATE_LANGS.map((item) => `<option value="${item.id}" ${item.id === state.translateLang ? "selected" : ""}>${item.label}</option>`).join("")}
+        </select>
+      </label>
       <button class="btn primary" type="submit">Kaydet</button>
     </form>
   `);
@@ -515,6 +713,12 @@ function openProfile() {
         body: { displayName: form.displayName.value, bio: form.bio.value },
       });
       state.user = data.user;
+      state.vibrate = form.vibrate.checked;
+      state.autoSpeak = form.autoSpeak.checked;
+      state.translateLang = form.translateLang.value || "tr";
+      localStorage.setItem("sohbet_vibrate", state.vibrate ? "1" : "0");
+      localStorage.setItem("sohbet_autospeak", state.autoSpeak ? "1" : "0");
+      localStorage.setItem("sohbet_translate_lang", state.translateLang);
       if (form.avatar.files[0]) {
         const fd = new FormData();
         fd.append("avatar", form.avatar.files[0]);
@@ -672,43 +876,451 @@ async function openAdmin() {
   };
 }
 
+function classifyLocalFile(file) {
+  const mime = String(file.type || "").toLowerCase();
+  const name = String(file.name || "").toLowerCase();
+  if (mime.startsWith("image/") || /\.(jpe?g|png|gif|webp)$/.test(name)) return "image";
+  if (mime.startsWith("audio/") || /\.(m4a|mp3|ogg|wav|aac|opus)$/.test(name) || name.includes("sesli")) return "audio";
+  if (mime.startsWith("video/") || /\.(mp4|webm|mov|m4v)$/.test(name)) return "video";
+  return "file";
+}
+
+function validateLocalFile(file) {
+  const kind = classifyLocalFile(file);
+  if (kind === "image" && file.size > PHOTO_LIMIT) return "Fotoğraf en fazla 10 MB olabilir.";
+  if (kind === "video" && file.size > VIDEO_LIMIT) return "Video en fazla 25 MB olabilir.";
+  if (kind === "audio" && file.size > AUDIO_LIMIT) return "Sesli mesaj en fazla 10 MB olabilir.";
+  if (kind === "file" && file.size > FILE_LIMIT) return "Dosya en fazla 8 MB olabilir.";
+  if (kind === "file" && !/\.(pdf|txt|docx?|xlsx?)$/i.test(file.name)) return "Bu dosya türü desteklenmiyor.";
+  return null;
+}
+
+function replacePending(tempId, message, localUrl) {
+  state.messages = state.messages.filter((item) => item.id !== tempId);
+  if (!state.messages.some((item) => item.id === message.id)) state.messages.push(message);
+  if (localUrl) URL.revokeObjectURL(localUrl);
+  renderConversation();
+}
+
+async function postChatPayload(chat, fd, temp) {
+  const localUrl = temp?.localUrl || null;
+  try {
+    const data = await api(`/api/chats/${chat.id}/messages`, { method: "POST", body: fd });
+    if (temp) replacePending(temp.id, data.message, localUrl);
+    else if (!state.messages.some((item) => item.id === data.message.id)) {
+      state.messages.push(data.message);
+      renderConversation();
+    }
+    return data.message;
+  } catch (err) {
+    if (temp) {
+      state.messages = state.messages.filter((item) => item.id !== temp.id);
+      if (localUrl) URL.revokeObjectURL(localUrl);
+      renderConversation();
+    }
+    throw err;
+  }
+}
+
 async function sendMessage(event) {
   event.preventDefault();
   const chat = activeChat();
-  if (!chat) return;
+  if (!chat || state.sending) return;
   const input = $("#message-input");
   const body = input.value.trim();
   if (!body && !state.file) return;
+  if (state.file) {
+    const error = validateLocalFile(state.file);
+    if (error) {
+      toast(error);
+      return;
+    }
+  }
   const fd = new FormData();
   fd.append("body", body);
   if (state.replyTo) fd.append("replyToId", state.replyTo.id);
-  if (state.file) fd.append("file", state.file);
+  const file = state.file;
+  if (file) fd.append("file", file);
+
+  const kind = file ? classifyLocalFile(file) : "text";
+  let temp = null;
+  if (file && (kind === "image" || kind === "video" || kind === "audio")) {
+    const localUrl = URL.createObjectURL(file);
+    temp = {
+      id: `temp-${Date.now()}`,
+      chatId: chat.id,
+      senderId: state.user.id,
+      senderName: state.user.displayName,
+      type: kind,
+      body,
+      pending: true,
+      localUrl,
+      createdAt: Date.now(),
+      replyTo: state.replyTo,
+    };
+    state.messages.push(temp);
+  }
+
+  input.value = "";
+  state.replyTo = null;
+  state.file = null;
+  revokePreview();
+  $("#file-input").value = "";
+  $("#emoji-picker").hidden = true;
+  renderReplyBar();
+  renderAttachPreview();
+  renderConversation();
+  emitActivity(false);
+  state.sending = true;
   try {
-    const data = await api(`/api/chats/${chat.id}/messages`, { method: "POST", body: fd });
-    if (!state.messages.some((item) => item.id === data.message.id)) state.messages.push(data.message);
-    input.value = "";
-    state.replyTo = null;
-    state.file = null;
-    $("#file-input").value = "";
-    $("#emoji-picker").hidden = true;
-    renderReplyBar();
-    renderAttachPreview();
-    renderConversation();
-    state.socket?.emit("typing", { chatId: chat.id, isTyping: false });
+    await postChatPayload(chat, fd, temp);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    state.sending = false;
+  }
+}
+
+async function sendSticker(stickerId) {
+  const chat = activeChat();
+  if (!chat) return;
+  const temp = {
+    id: `temp-sticker-${Date.now()}`,
+    chatId: chat.id,
+    senderId: state.user.id,
+    senderName: state.user.displayName,
+    type: "sticker",
+    body: stickerId,
+    stickerId,
+    pending: true,
+    createdAt: Date.now(),
+  };
+  state.messages.push(temp);
+  $("#sticker-picker").hidden = true;
+  renderConversation();
+  const fd = new FormData();
+  fd.append("stickerId", stickerId);
+  try {
+    await postChatPayload(chat, fd, temp);
   } catch (err) {
     toast(err.message);
   }
+}
+
+function pickRecorderMime() {
+  const types = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"];
+  if (!window.MediaRecorder) return "";
+  return types.find((type) => MediaRecorder.isTypeSupported(type)) || "";
+}
+
+function emitActivity(isTyping, kind = "typing") {
+  const chat = activeChat();
+  if (!chat || !state.socket) return;
+  state.socket.emit("typing", { chatId: chat.id, isTyping, kind });
+}
+
+async function startRecording() {
+  const chat = activeChat();
+  if (!chat) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    toast("Bu tarayıcı ses kaydını desteklemiyor.");
+    return;
+  }
+  try {
+    haptic([20]);
+    recorder.media = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mimeType = pickRecorderMime();
+    recorder.chunks = [];
+    recorder.recorder = mimeType ? new MediaRecorder(recorder.media, { mimeType }) : new MediaRecorder(recorder.media);
+    recorder.recorder.ondataavailable = (event) => {
+      if (event.data && event.data.size) recorder.chunks.push(event.data);
+    };
+    recorder.recorder.start();
+    recorder.startedAt = Date.now();
+    $("#composer").hidden = true;
+    $("#record-bar").hidden = false;
+    $("#record-timer").textContent = "0:00";
+    recorder.timer = setInterval(() => {
+      $("#record-timer").textContent = formatClock((Date.now() - recorder.startedAt) / 1000);
+    }, 250);
+    emitActivity(true, "recording");
+  } catch (err) {
+    toast(err?.name === "NotAllowedError" ? "Mikrofon izni verilmedi." : "Ses kaydı başlatılamadı.");
+    stopRecordingTracks();
+  }
+}
+
+function stopRecordingTracks() {
+  clearInterval(recorder.timer);
+  recorder.timer = null;
+  recorder.media?.getTracks().forEach((track) => track.stop());
+  recorder.media = null;
+  recorder.recorder = null;
+  $("#record-bar").hidden = true;
+  $("#composer").hidden = false;
+  emitActivity(false, "recording");
+}
+
+function cancelRecording() {
+  try { recorder.recorder?.stop(); } catch { /* ignore */ }
+  recorder.chunks = [];
+  stopRecordingTracks();
+}
+
+function finishRecording(send) {
+  const rec = recorder.recorder;
+  if (!rec) {
+    stopRecordingTracks();
+    return;
+  }
+  rec.onstop = async () => {
+    const mime = rec.mimeType || pickRecorderMime() || "audio/webm";
+    const blob = new Blob(recorder.chunks, { type: mime.split(";")[0] });
+    stopRecordingTracks();
+    if (!send || !blob.size) return;
+    haptic([20]);
+    const ext = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
+    const file = new File([blob], `sesli-mesaj.${ext}`, { type: blob.type });
+    const chat = activeChat();
+    if (!chat) return;
+    const localUrl = URL.createObjectURL(file);
+    const temp = {
+      id: `temp-audio-${Date.now()}`,
+      chatId: chat.id,
+      senderId: state.user.id,
+      senderName: state.user.displayName,
+      type: "audio",
+      body: "",
+      pending: true,
+      localUrl,
+      createdAt: Date.now(),
+    };
+    state.messages.push(temp);
+    renderConversation();
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      await postChatPayload(chat, fd, temp);
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+  try { rec.stop(); } catch { stopRecordingTracks(); }
+}
+
+function bindVoicePlayers() {
+  document.querySelectorAll(".voice-player").forEach((player) => {
+    const audio = player.querySelector("audio");
+    const play = player.querySelector(".voice-play");
+    const seek = player.querySelector(".voice-seek");
+    const time = player.querySelector(".voice-time");
+    if (!audio || play.dataset.bound) return;
+    play.dataset.bound = "1";
+    const sync = () => {
+      const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+      seek.max = duration || 100;
+      seek.value = audio.currentTime || 0;
+      time.textContent = formatClock(audio.paused && !audio.currentTime ? duration : audio.currentTime);
+      play.textContent = audio.paused ? "▶" : "❚❚";
+    };
+    play.onclick = () => {
+      stopSpeech();
+      document.querySelectorAll(".voice-player audio").forEach((other) => {
+        if (other !== audio) other.pause();
+      });
+      if (audio.paused) audio.play().catch(() => toast("Ses oynatılamadı."));
+      else audio.pause();
+    };
+    seek.oninput = () => {
+      audio.currentTime = Number(seek.value) || 0;
+    };
+    audio.addEventListener("loadedmetadata", sync);
+    audio.addEventListener("timeupdate", sync);
+    audio.addEventListener("ended", sync);
+    audio.addEventListener("play", sync);
+    audio.addEventListener("pause", sync);
+  });
+}
+
+async function translateMessage(messageId, targetLang = state.translateLang) {
+  const msg = state.messages.find((item) => item.id === messageId);
+  if (!msg?.body) return;
+  const existing = state.translations[messageId];
+  if (existing && existing.lang === targetLang && existing.hidden) {
+    existing.hidden = false;
+    renderConversation();
+    return;
+  }
+  if (existing && existing.lang === targetLang && !existing.hidden) {
+    existing.hidden = true;
+    renderConversation();
+    return;
+  }
+  try {
+    const data = await api("/api/translate", {
+      method: "POST",
+      body: { text: msg.body, targetLang, sourceLang: "auto" },
+    });
+    state.translations[messageId] = { text: data.translatedText, lang: targetLang, hidden: false };
+    renderConversation();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function translateDraft() {
+  const input = $("#message-input");
+  const text = input.value.trim();
+  if (!text) {
+    toast("Çevirmek için bir metin yazın.");
+    return;
+  }
+  const current = state.translateLang || "tr";
+  openModal("Metni çevir", `
+    <form id="draft-translate-form" class="stack-form">
+      <label>Hedef dil
+        <select name="targetLang">
+          ${TRANSLATE_LANGS.map((item) => `<option value="${item.id}" ${item.id === current ? "selected" : ""}>${item.label}</option>`).join("")}
+        </select>
+      </label>
+      <button class="btn primary" type="submit">Çevir</button>
+    </form>
+  `);
+  $("#draft-translate-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const targetLang = event.target.targetLang.value;
+    try {
+      const data = await api("/api/translate", {
+        method: "POST",
+        body: { text, targetLang, sourceLang: "auto" },
+      });
+      input.value = data.translatedText;
+      closeModal();
+      toast("Metin çevrildi. Göndermeden önce kontrol edin.");
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+}
+
+function renderStickerPicker() {
+  const root = $("#sticker-picker");
+  const catalog = window.SohbetStickers;
+  if (!catalog) return;
+  root.innerHTML = `
+    <div class="sticker-tabs">
+      ${catalog.categories.map((cat, idx) => `<button type="button" class="sticker-tab ${idx === 0 ? "active" : ""}" data-sticker-tab="${cat.id}">${escapeHtml(cat.title)}</button>`).join("")}
+    </div>
+    <div class="sticker-grid" id="sticker-grid"></div>`;
+  const show = (id) => {
+    const cat = catalog.categories.find((item) => item.id === id) || catalog.categories[0];
+    $("#sticker-grid").innerHTML = cat.ids.map((stickerId) => `
+      <button type="button" class="sticker-choice" data-sticker-id="${stickerId}" title="${escapeHtml(catalog.label(stickerId))}">
+        ${catalog.render(stickerId)}
+      </button>`).join("");
+  };
+  root.querySelectorAll("[data-sticker-tab]").forEach((btn) => {
+    btn.onclick = () => {
+      root.querySelectorAll(".sticker-tab").forEach((el) => el.classList.toggle("active", el === btn));
+      show(btn.dataset.stickerTab);
+    };
+  });
+  $("#sticker-grid").onclick = (event) => {
+    const btn = event.target.closest("[data-sticker-id]");
+    if (btn) sendSticker(btn.dataset.stickerId);
+  };
+  show(catalog.categories[0].id);
+}
+
+function openLightbox({ image, video }) {
+  const box = $("#lightbox");
+  const img = $("#lightbox-image");
+  const vid = $("#lightbox-video");
+  img.hidden = !image;
+  vid.hidden = !video;
+  if (image) img.src = image;
+  if (video) {
+    vid.src = video;
+    vid.play().catch(() => {});
+  } else {
+    vid.removeAttribute("src");
+    vid.load();
+  }
+  box.hidden = false;
+}
+
+function closeLightbox() {
+  const vid = $("#lightbox-video");
+  vid.pause();
+  vid.removeAttribute("src");
+  $("#lightbox").hidden = true;
+}
+
+function isStandalone() {
+  return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+}
+
+function isIos() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent);
+}
+
+function showInstallUi() {
+  if (isStandalone()) return;
+  $("#rail-install").hidden = false;
+  $("#sidebar-install").hidden = false;
+  if (!localStorage.getItem("sohbet_install_dismissed")) $("#install-banner").hidden = false;
+}
+
+async function promptInstall() {
+  if (state.deferredInstall) {
+    state.deferredInstall.prompt();
+    await state.deferredInstall.userChoice.catch(() => {});
+    state.deferredInstall = null;
+    $("#install-banner").hidden = true;
+    return;
+  }
+  if (isIos()) {
+    openModal("Ana Ekrana Ekle", `
+      <p>iPhone’da Sohbet’i uygulama gibi kullanmak için:</p>
+      <ol>
+        <li>Alttaki <strong>Paylaş</strong> düğmesine dokunun.</li>
+        <li><strong>Ana Ekrana Ekle</strong> seçeneğini seçin.</li>
+        <li><strong>Ekle</strong> ile onaylayın.</li>
+      </ol>
+    `);
+    return;
+  }
+  toast("Tarayıcı menüsünden Uygulamayı Yükle seçeneğini kullanabilirsiniz.");
+}
+
+function setupPwa() {
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    });
+  }
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    state.deferredInstall = event;
+    showInstallUi();
+  });
+  if (isIos() && !isStandalone()) showInstallUi();
+  $("#rail-install").onclick = () => promptInstall();
+  $("#sidebar-install").onclick = () => promptInstall();
+  $("#install-banner-btn").onclick = () => promptInstall();
+  $("#install-banner-close").onclick = () => {
+    $("#install-banner").hidden = true;
+    localStorage.setItem("sohbet_install_dismissed", "1");
+  };
 }
 
 let typingTimer = null;
 function handleTyping() {
   const chat = activeChat();
   if (!chat || !state.socket) return;
-  state.socket.emit("typing", { chatId: chat.id, isTyping: true });
+  emitActivity(true, "typing");
   clearTimeout(typingTimer);
-  typingTimer = setTimeout(() => {
-    state.socket?.emit("typing", { chatId: chat.id, isTyping: false });
-  }, 1200);
+  typingTimer = setTimeout(() => emitActivity(false, "typing"), 1200);
 }
 
 async function afterLogin(payload) {
@@ -721,6 +1333,9 @@ async function afterLogin(payload) {
 }
 
 async function logout(callApi = true) {
+  stopSpeech();
+  cancelRecording();
+  window.SohbetCalls?.hangup();
   if (callApi) await api("/api/auth/logout", { method: "POST" }).catch(() => {});
   state.user = null;
   state.token = "";
@@ -774,7 +1389,10 @@ function renderDemoBox() {
 
 async function boot() {
   applyTheme();
+  setupPwa();
   $("#emoji-picker").innerHTML = EMOJIS.map((emoji) => `<button type="button" data-emoji="${emoji}">${emoji}</button>`).join("");
+  renderStickerPicker();
+  if (speechSupported()) window.speechSynthesis.getVoices();
   try {
     const status = await api("/api/auth/status");
     state.needsSetup = status.needsSetup;
@@ -802,6 +1420,16 @@ async function boot() {
   }
   showAuth();
 }
+
+window.SohbetApp = {
+  state,
+  toast,
+  haptic,
+  avatarHtml,
+  escapeHtml,
+  activeChat,
+  stopSpeech,
+};
 
 document.querySelectorAll("[data-auth-tab]").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -877,6 +1505,14 @@ $("#back-btn").onclick = () => {
 };
 $("#chat-info-btn").onclick = openChatInfo;
 $("#chat-peer-btn").onclick = openChatInfo;
+$("#voice-call-btn").onclick = () => {
+  stopSpeech();
+  window.SohbetCalls?.startCall("audio");
+};
+$("#video-call-btn").onclick = () => {
+  stopSpeech();
+  window.SohbetCalls?.startCall("video");
+};
 $("#chat-search-btn").onclick = () => {
   const wrap = $("#message-search-wrap");
   wrap.hidden = !wrap.hidden;
@@ -899,7 +1535,12 @@ $("#message-input").addEventListener("keydown", (event) => {
   }
 });
 $("#emoji-btn").onclick = () => {
+  $("#sticker-picker").hidden = true;
   $("#emoji-picker").hidden = !$("#emoji-picker").hidden;
+};
+$("#sticker-btn").onclick = () => {
+  $("#emoji-picker").hidden = true;
+  $("#sticker-picker").hidden = !$("#sticker-picker").hidden;
 };
 $("#emoji-picker").onclick = (event) => {
   const btn = event.target.closest("[data-emoji]");
@@ -910,9 +1551,26 @@ $("#emoji-picker").onclick = (event) => {
 };
 $("#attach-btn").onclick = () => $("#file-input").click();
 $("#file-input").onchange = () => {
-  state.file = $("#file-input").files[0] || null;
+  const file = $("#file-input").files[0] || null;
+  if (file) {
+    const error = validateLocalFile(file);
+    if (error) {
+      toast(error);
+      $("#file-input").value = "";
+      return;
+    }
+  }
+  revokePreview();
+  state.file = file;
+  if (file && ["image", "video"].includes(classifyLocalFile(file))) {
+    state.previewUrl = URL.createObjectURL(file);
+  }
   renderAttachPreview();
 };
+$("#mic-btn").onclick = () => startRecording();
+$("#translate-draft-btn").onclick = () => translateDraft();
+$("#record-cancel").onclick = () => cancelRecording();
+$("#record-send").onclick = () => finishRecording(true);
 $("#cancel-reply").onclick = () => {
   state.replyTo = null;
   renderReplyBar();
@@ -920,7 +1578,20 @@ $("#cancel-reply").onclick = () => {
 $("#message-list").addEventListener("click", async (event) => {
   const replyId = event.target.dataset.reply;
   const deleteId = event.target.dataset.delete;
+  const speakId = event.target.closest("[data-speak]")?.dataset.speak;
+  const translateId = event.target.closest("[data-translate]")?.dataset.translate;
+  const hideId = event.target.closest("[data-translate-hide]")?.dataset.translateHide;
   const image = event.target.closest(".inline-image");
+  const expand = event.target.closest("[data-video-src]");
+  if (speakId) {
+    const msg = state.messages.find((item) => item.id === speakId);
+    if (msg?.body) speakText(msg.body, msg.id);
+  }
+  if (translateId) translateMessage(translateId);
+  if (hideId && state.translations[hideId]) {
+    state.translations[hideId].hidden = true;
+    renderConversation();
+  }
   if (replyId) {
     state.replyTo = state.messages.find((msg) => msg.id === replyId);
     renderReplyBar();
@@ -934,14 +1605,17 @@ $("#message-list").addEventListener("click", async (event) => {
       toast(err.message);
     }
   }
-  if (image) {
-    $("#lightbox-image").src = image.src;
-    $("#lightbox").hidden = false;
-  }
+  if (image) openLightbox({ image: image.src });
+  if (expand) openLightbox({ video: expand.dataset.videoSrc });
 });
-$("#lightbox-close").onclick = () => { $("#lightbox").hidden = true; };
+$("#message-list").addEventListener("change", (event) => {
+  const select = event.target.closest("[data-translate-lang]");
+  if (!select) return;
+  translateMessage(select.dataset.translateLang, select.value);
+});
+$("#lightbox-close").onclick = closeLightbox;
 $("#lightbox").onclick = (event) => {
-  if (event.target.id === "lightbox") $("#lightbox").hidden = true;
+  if (event.target.id === "lightbox") closeLightbox();
 };
 
 boot();
