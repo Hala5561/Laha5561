@@ -8,16 +8,17 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const engineSource = await readFile(path.join(ROOT, "public", "anime-engine.js"), "utf8");
 const appSource = await readFile(path.join(ROOT, "public", "app.js"), "utf8");
 
-assert.match(engineSource, /FRAG_BILATERAL/);
-assert.match(engineSource, /FRAG_ANISO/);
-assert.match(engineSource, /FRAG_CEL/);
-assert.match(engineSource, /FRAG_EDGE/);
-assert.match(engineSource, /FRAG_COMPOSITE/);
+assert.match(engineSource, /FRAG_SMOOTH/);
+assert.match(engineSource, /FRAG_LOOK/);
 assert.match(engineSource, /webglcontextlost/);
 assert.match(engineSource, /cizgi-sinema/);
+assert.doesNotMatch(engineSource, /for \(int i = -3; i <= 3; i\+\+\)/);
 assert.match(appSource, /requestVideoFrameCallback/);
 assert.match(appSource, /captureStream\(30\)|captureStream\(fps\)/);
+assert.match(appSource, /recorder\.start\(250\)/);
+assert.match(appSource, /video\/webm;codecs=vp9/);
 assert.match(appSource, /İptal Et|cancel-btn/);
+assert.match(appSource, /Hızlı Sunucu HD MP4|convert-mode/);
 
 const browser = await puppeteer.launch({
   executablePath: process.env.CHROME_PATH || "/usr/bin/google-chrome",
@@ -43,7 +44,10 @@ try {
     ctx.fillRect(0, 0, 320, 180);
     ctx.fillStyle = "#2b2144";
     ctx.fillRect(40, 40, 80, 90);
+    const preview = AnimeSize.previewSize(1920, 1080);
+    const started = performance.now();
     engine.render(src, ANIME_STYLES["cizgi-sinema"], "cizgi-sinema", 320, 180);
+    const elapsed = performance.now() - started;
     return new Promise((resolve) => {
       const finish = () => {
         const out = canvas.getContext("2d").getImageData(0, 0, 320, 180).data;
@@ -56,6 +60,8 @@ try {
           label: engine.backendLabel,
           hardware: engine.hardwareAccelerated,
           nonzero,
+          elapsed,
+          preview,
           styles: Object.keys(ANIME_STYLES),
         };
         engine.dispose();
@@ -67,6 +73,10 @@ try {
   });
 
   assert.ok(result.nonzero > 20, "işlenen kare boş görünüyor");
+  assert.ok(Math.max(result.preview.width, result.preview.height) <= 720, "önizleme 720px sınırını aşıyor");
+  if (result.hardware) {
+    assert.ok(result.elapsed < 80, `kare süresi yüksek: ${result.elapsed}ms`);
+  }
   assert.ok(result.styles.includes("cizgi-sinema"));
   assert.ok(result.styles.includes("ghibli"));
   assert.ok(result.styles.includes("shinkai"));

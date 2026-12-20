@@ -11,8 +11,8 @@
       celLevels: 7,
       brightness: 1.05,
       contrast: 1.12,
-      bloom: 0.24,
-      sharpen: 0.42,
+      bloom: 0.18,
+      sharpen: 0.38,
       inkSoft: 0.58,
       skinProtect: 0.74,
       warmth: 0.18,
@@ -26,8 +26,8 @@
       celLevels: 9,
       brightness: 1.1,
       contrast: 0.96,
-      bloom: 0.16,
-      sharpen: 0.18,
+      bloom: 0.12,
+      sharpen: 0.16,
       inkSoft: 0.72,
       skinProtect: 0.8,
       warmth: 0.34,
@@ -41,8 +41,8 @@
       celLevels: 8,
       brightness: 1.08,
       contrast: 1.18,
-      bloom: 0.38,
-      sharpen: 0.46,
+      bloom: 0.28,
+      sharpen: 0.42,
       inkSoft: 0.5,
       skinProtect: 0.7,
       warmth: 0.08,
@@ -56,8 +56,8 @@
       celLevels: 6,
       brightness: 1.06,
       contrast: 1.16,
-      bloom: 0.18,
-      sharpen: 0.4,
+      bloom: 0.14,
+      sharpen: 0.36,
       inkSoft: 0.42,
       skinProtect: 0.66,
       warmth: 0.1,
@@ -71,8 +71,8 @@
       celLevels: 10,
       brightness: 1.12,
       contrast: 0.92,
-      bloom: 0.2,
-      sharpen: 0.12,
+      bloom: 0.14,
+      sharpen: 0.1,
       inkSoft: 0.8,
       skinProtect: 0.78,
       warmth: 0.28,
@@ -86,8 +86,8 @@
       celLevels: 5,
       brightness: 1.02,
       contrast: 1.3,
-      bloom: 0.46,
-      sharpen: 0.44,
+      bloom: 0.32,
+      sharpen: 0.4,
       inkSoft: 0.36,
       skinProtect: 0.4,
       warmth: -0.12,
@@ -101,8 +101,8 @@
       celLevels: 6,
       brightness: 1.04,
       contrast: 1.14,
-      bloom: 0.16,
-      sharpen: 0.3,
+      bloom: 0.12,
+      sharpen: 0.28,
       inkSoft: 0.48,
       skinProtect: 0.6,
       warmth: 0.12,
@@ -117,7 +117,7 @@
       brightness: 1.06,
       contrast: 1.38,
       bloom: 0.04,
-      sharpen: 0.36,
+      sharpen: 0.32,
       inkSoft: 0.3,
       skinProtect: 0.2,
       warmth: 0,
@@ -131,8 +131,8 @@
       celLevels: 5,
       brightness: 1.08,
       contrast: 1.22,
-      bloom: 0.2,
-      sharpen: 0.38,
+      bloom: 0.16,
+      sharpen: 0.34,
       inkSoft: 0.4,
       skinProtect: 0.55,
       warmth: 0.16,
@@ -160,91 +160,47 @@
     }
   `;
 
-  const FRAG_BILATERAL = `
-    precision highp float;
+  // 5-tap separable Gaussian. Two cheap passes replace the old 11-tap bilateral + 7x3 aniso loops.
+  const FRAG_SMOOTH = `
+    precision mediump float;
     varying vec2 vUv;
     uniform sampler2D uTex;
     uniform vec2 uTexel;
     uniform vec2 uDir;
     uniform float uSmooth;
-    float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
     void main() {
-      vec3 center = texture2D(uTex, vUv).rgb;
-      float sigmaS = mix(1.15, 3.6, uSmooth);
-      float sigmaR = mix(0.055, 0.21, uSmooth);
-      vec3 sum = center;
-      float wsum = 1.0;
-      for (int i = 1; i <= 5; i++) {
-        float fi = float(i);
-        vec2 off = uDir * uTexel * fi;
-        vec3 c1 = texture2D(uTex, clamp(vUv + off, vec2(0.001), vec2(0.999))).rgb;
-        vec3 c2 = texture2D(uTex, clamp(vUv - off, vec2(0.001), vec2(0.999))).rgb;
-        float gs = exp(-(fi * fi) / (2.0 * sigmaS * sigmaS));
-        float d1 = dot(c1 - center, c1 - center);
-        float d2 = dot(c2 - center, c2 - center);
-        float w1 = gs * exp(-d1 / (2.0 * sigmaR * sigmaR));
-        float w2 = gs * exp(-d2 / (2.0 * sigmaR * sigmaR));
-        sum += c1 * w1 + c2 * w2;
-        wsum += w1 + w2;
-      }
-      gl_FragColor = vec4(sum / max(wsum, 0.0001), 1.0);
+      vec2 stepv = uDir * uTexel * mix(0.85, 1.55, clamp(uSmooth, 0.0, 1.0));
+      vec3 c0 = texture2D(uTex, vUv).rgb;
+      vec3 c1 = texture2D(uTex, clamp(vUv + stepv, vec2(0.001), vec2(0.999))).rgb;
+      vec3 c2 = texture2D(uTex, clamp(vUv - stepv, vec2(0.001), vec2(0.999))).rgb;
+      vec3 c3 = texture2D(uTex, clamp(vUv + stepv * 2.0, vec2(0.001), vec2(0.999))).rgb;
+      vec3 c4 = texture2D(uTex, clamp(vUv - stepv * 2.0, vec2(0.001), vec2(0.999))).rgb;
+      vec3 blur = c0 * 0.375 + (c1 + c2) * 0.25 + (c3 + c4) * 0.0625;
+      gl_FragColor = vec4(mix(c0, blur, clamp(uSmooth, 0.0, 1.0)), 1.0);
     }
   `;
 
-  const FRAG_ANISO = `
-    precision highp float;
+  const FRAG_LOOK = `
+    precision mediump float;
     varying vec2 vUv;
     uniform sampler2D uTex;
+    uniform sampler2D uSmooth;
     uniform vec2 uTexel;
-    uniform float uSmooth;
-    float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-    vec3 samp(vec2 uv) {
-      return texture2D(uTex, clamp(uv, vec2(0.001), vec2(0.999))).rgb;
-    }
-    void main() {
-      vec3 center = samp(vUv);
-      float lL = luma(samp(vUv - vec2(uTexel.x, 0.0)));
-      float lR = luma(samp(vUv + vec2(uTexel.x, 0.0)));
-      float lD = luma(samp(vUv - vec2(0.0, uTexel.y)));
-      float lU = luma(samp(vUv + vec2(0.0, uTexel.y)));
-      vec2 grad = vec2(lR - lL, lU - lD);
-      vec2 tangent = normalize(vec2(-grad.y, grad.x) + vec2(0.0001));
-      vec2 normal = vec2(-tangent.y, tangent.x);
-      float sigmaT = mix(1.4, 4.2, uSmooth);
-      float sigmaN = mix(0.7, 1.6, uSmooth);
-      float sigmaR = mix(0.06, 0.18, uSmooth);
-      vec3 sum = center;
-      float wsum = 1.0;
-      for (int i = -3; i <= 3; i++) {
-        for (int j = -1; j <= 1; j++) {
-          if (i == 0 && j == 0) continue;
-          float fi = float(i);
-          float fj = float(j);
-          vec2 off = (tangent * fi * sigmaT * 0.55 + normal * fj * sigmaN) * uTexel;
-          vec3 c = samp(vUv + off);
-          float ds = (fi * fi) / (2.0 * sigmaT * sigmaT) + (fj * fj) / (2.0 * sigmaN * sigmaN);
-          float dc = dot(c - center, c - center);
-          float w = exp(-ds) * exp(-dc / (2.0 * sigmaR * sigmaR));
-          sum += c * w;
-          wsum += w;
-        }
-      }
-      gl_FragColor = vec4(mix(center, sum / max(wsum, 0.0001), clamp(uSmooth, 0.0, 1.0)), 1.0);
-    }
-  `;
-
-  const FRAG_CEL = `
-    precision highp float;
-    varying vec2 vUv;
-    uniform sampler2D uTex;
     uniform float uSat;
     uniform float uLevels;
     uniform float uBright;
     uniform float uContrast;
+    uniform float uLine;
+    uniform float uSoft;
     uniform float uSkin;
     uniform float uWarm;
+    uniform float uBloom;
+    uniform float uSharpen;
     uniform int uStyle;
     float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+    vec3 samp(sampler2D tex, vec2 uv) {
+      return texture2D(tex, clamp(uv, vec2(0.001), vec2(0.999))).rgb;
+    }
     vec3 adjustSat(vec3 c, float sat) {
       float y = luma(c);
       return mix(vec3(y), c, sat);
@@ -268,9 +224,10 @@
       return clamp(c * (mixedY / y), 0.0, 1.0);
     }
     void main() {
-      vec3 c = texture2D(uTex, vUv).rgb;
-      float skin = skinMask(c) * uSkin;
-      c = softCel(c, max(uLevels, 2.0), skin);
+      vec3 src = samp(uTex, vUv);
+      vec3 soft = samp(uSmooth, vUv);
+      float skin = skinMask(soft) * uSkin;
+      vec3 c = softCel(soft, max(uLevels, 2.0), skin);
       c = (c - 0.5) * uContrast + 0.5;
       c *= uBright;
       c = adjustSat(c, uSat);
@@ -301,98 +258,28 @@
         float g = luma(c);
         c = vec3(smoothstep(0.08, 0.94, g));
       }
-      gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
-    }
-  `;
-
-  const FRAG_BRIGHT = `
-    precision highp float;
-    varying vec2 vUv;
-    uniform sampler2D uTex;
-    uniform float uThreshold;
-    void main() {
-      vec3 c = texture2D(uTex, vUv).rgb;
-      float y = dot(c, vec3(0.299, 0.587, 0.114));
-      float m = smoothstep(uThreshold, 1.0, y);
-      gl_FragColor = vec4(c * m, 1.0);
-    }
-  `;
-
-  const FRAG_BLUR = `
-    precision highp float;
-    varying vec2 vUv;
-    uniform sampler2D uTex;
-    uniform vec2 uTexel;
-    uniform vec2 uDir;
-    void main() {
-      vec3 sum = texture2D(uTex, vUv).rgb * 0.227027;
-      vec2 off1 = uDir * uTexel * 1.384615;
-      vec2 off2 = uDir * uTexel * 3.230769;
-      sum += texture2D(uTex, vUv + off1).rgb * 0.316216;
-      sum += texture2D(uTex, vUv - off1).rgb * 0.316216;
-      sum += texture2D(uTex, vUv + off2).rgb * 0.070270;
-      sum += texture2D(uTex, vUv - off2).rgb * 0.070270;
-      gl_FragColor = vec4(sum, 1.0);
-    }
-  `;
-
-  const FRAG_EDGE = `
-    precision highp float;
-    varying vec2 vUv;
-    uniform sampler2D uTex;
-    uniform sampler2D uBlur;
-    uniform vec2 uTexel;
-    uniform float uLine;
-    uniform float uSoft;
-    float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-    float samp(vec2 uv) {
-      return luma(texture2D(uTex, clamp(uv, vec2(0.001), vec2(0.999))).rgb);
-    }
-    void main() {
-      float tl = samp(vUv + vec2(-1.0, -1.0) * uTexel);
-      float tc = samp(vUv + vec2( 0.0, -1.0) * uTexel);
-      float tr = samp(vUv + vec2( 1.0, -1.0) * uTexel);
-      float ml = samp(vUv + vec2(-1.0,  0.0) * uTexel);
-      float mr = samp(vUv + vec2( 1.0,  0.0) * uTexel);
-      float bl = samp(vUv + vec2(-1.0,  1.0) * uTexel);
-      float bc = samp(vUv + vec2( 0.0,  1.0) * uTexel);
-      float br = samp(vUv + vec2( 1.0,  1.0) * uTexel);
+      float tl = luma(samp(uSmooth, vUv + vec2(-1.0, -1.0) * uTexel));
+      float tc = luma(samp(uSmooth, vUv + vec2( 0.0, -1.0) * uTexel));
+      float tr = luma(samp(uSmooth, vUv + vec2( 1.0, -1.0) * uTexel));
+      float ml = luma(samp(uSmooth, vUv + vec2(-1.0,  0.0) * uTexel));
+      float mr = luma(samp(uSmooth, vUv + vec2( 1.0,  0.0) * uTexel));
+      float bl = luma(samp(uSmooth, vUv + vec2(-1.0,  1.0) * uTexel));
+      float bc = luma(samp(uSmooth, vUv + vec2( 0.0,  1.0) * uTexel));
+      float br = luma(samp(uSmooth, vUv + vec2( 1.0,  1.0) * uTexel));
       float gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
       float gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
       float sobel = length(vec2(gx, gy));
-      float dog = abs(samp(vUv) - luma(texture2D(uBlur, vUv).rgb));
-      float edge = mix(sobel, dog * 3.4, 0.55) * uLine;
-      float lo = mix(0.05, 0.12, uSoft);
-      float hi = mix(0.18, 0.38, uSoft);
-      float ink = smoothstep(lo, hi, edge);
-      gl_FragColor = vec4(vec3(ink), 1.0);
-    }
-  `;
-
-  const FRAG_COMPOSITE = `
-    precision highp float;
-    varying vec2 vUv;
-    uniform sampler2D uCel;
-    uniform sampler2D uBloom;
-    uniform sampler2D uEdge;
-    uniform sampler2D uSmooth;
-    uniform float uBloomAmt;
-    uniform float uSharpen;
-    uniform int uStyle;
-    float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-    void main() {
-      vec3 cel = texture2D(uCel, vUv).rgb;
-      vec3 bloom = texture2D(uBloom, vUv).rgb;
-      vec3 soft = texture2D(uSmooth, vUv).rgb;
-      float ink = texture2D(uEdge, vUv).r;
-      vec3 sharp = clamp(cel + (cel - soft) * uSharpen, 0.0, 1.0);
-      vec3 color = sharp + bloom * uBloomAmt;
+      float lo = mix(0.06, 0.13, uSoft);
+      float hi = mix(0.20, 0.40, uSoft);
+      float ink = smoothstep(lo, hi, sobel * uLine);
+      vec3 sharp = clamp(c + (c - soft) * uSharpen, 0.0, 1.0);
+      float glow = smoothstep(0.62, 1.0, luma(sharp));
+      vec3 color = sharp + sharp * glow * uBloom;
       vec3 inkColor = vec3(0.07, 0.06, 0.08);
       if (uStyle == 5) inkColor = vec3(0.08, 0.02, 0.16);
       if (uStyle == 6) inkColor = vec3(0.03);
       color = mix(color, inkColor, ink);
-      float contrast = 1.04;
-      color = (color - 0.5) * contrast + 0.5;
+      color = (color - 0.5) * 1.04 + 0.5;
       gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
     }
   `;
@@ -460,9 +347,10 @@
   }
 
   function previewSize(srcW, srcH) {
-    const maxW = global.innerWidth < 700 ? 640 : 1280;
-    const maxH = global.innerWidth < 700 ? 640 : 720;
-    return fitInside(srcW, srcH, maxW, maxH);
+    const longSide = global.innerWidth < 700 ? 640 : 720;
+    const srcLong = Math.max(srcW, srcH, 1);
+    const scale = Math.min(1, longSide / srcLong);
+    return { width: even(srcW * scale), height: even(srcH * scale) };
   }
 
   function styleExtras(styleId) {
@@ -480,6 +368,7 @@
       this.cpuReady = false;
       this.width = 2;
       this.height = 2;
+      this.lastFrameMs = 0;
       this.glCanvas = document.createElement("canvas");
       this.cpuCanvas = document.createElement("canvas");
       this.cpuCtx = this.cpuCanvas.getContext("2d", { willReadFrequently: true });
@@ -516,7 +405,7 @@
         stencil: false,
         premultipliedAlpha: false,
         preserveDrawingBuffer: true,
-        powerPreference: "high-performance",
+        powerPreference: "low-power",
         desynchronized: true,
       };
       let gl = this.glCanvas.getContext("webgl2", opts);
@@ -561,13 +450,8 @@
     initGl() {
       const gl = this.gl;
       this.programs = {
-        bilateral: createProgram(gl, FRAG_BILATERAL),
-        aniso: createProgram(gl, FRAG_ANISO),
-        cel: createProgram(gl, FRAG_CEL),
-        bright: createProgram(gl, FRAG_BRIGHT),
-        blur: createProgram(gl, FRAG_BLUR),
-        edge: createProgram(gl, FRAG_EDGE),
-        composite: createProgram(gl, FRAG_COMPOSITE),
+        smooth: createProgram(gl, FRAG_SMOOTH),
+        look: createProgram(gl, FRAG_LOOK),
       };
       this.quad = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
@@ -636,7 +520,7 @@
       this.cpuBusy = false;
       if (this.gl && !this.lost) {
         this.releaseTargets();
-        this.gl.bindTexture(glTexture(this.gl), this.sourceTex);
+        this.gl.bindTexture(this.gl.TEXTURE_2D, this.sourceTex);
         this.gl.texImage2D(this.gl.TEXTURE_2D, 0, this.gl.RGBA, 1, 1, 0, this.gl.RGBA, this.gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
       }
     }
@@ -666,10 +550,6 @@
         this.targets = {
           ping: this.makeTarget(w, h),
           pong: this.makeTarget(w, h),
-          cel: this.makeTarget(w, h),
-          bloomA: this.makeTarget(w, h),
-          bloomB: this.makeTarget(w, h),
-          edge: this.makeTarget(w, h),
         };
         this.gl.viewport(0, 0, w, h);
       }
@@ -735,72 +615,34 @@
       const smooth = clamp(settings.smoothing, 0, 1);
       this.uploadSource(source);
       const t = this.targets;
-      this.pass(this.programs.bilateral, t.ping, [{ name: "uTex", tex: this.sourceTex }], {
+      this.pass(this.programs.smooth, t.ping, [{ name: "uTex", tex: this.sourceTex }], {
         uTexel: texel,
         uDir: [1, 0],
         uSmooth: smooth,
       });
-      this.pass(this.programs.bilateral, t.pong, [{ name: "uTex", tex: t.ping.tex }], {
+      this.pass(this.programs.smooth, t.pong, [{ name: "uTex", tex: t.ping.tex }], {
         uTexel: texel,
         uDir: [0, 1],
         uSmooth: smooth,
       });
-      this.pass(this.programs.aniso, t.ping, [{ name: "uTex", tex: t.pong.tex }], {
-        uTexel: texel,
-        uSmooth: smooth,
-      });
-      this.pass(this.programs.cel, t.cel, [{ name: "uTex", tex: t.ping.tex }], {
-        uSat: settings.saturation,
-        uLevels: settings.celLevels,
-        uBright: settings.brightness,
-        uContrast: settings.contrast,
-        uSkin: extras.skinProtect,
-        uWarm: extras.warmth,
-        uStyle: { i: STYLE_INDEX[styleId] || 0 },
-      });
-      this.pass(this.programs.bright, t.bloomA, [{ name: "uTex", tex: t.cel.tex }], {
-        uThreshold: styleId === "cyberpunk" || styleId === "shinkai" ? 0.58 : 0.68,
-      });
-      this.pass(this.programs.blur, t.bloomB, [{ name: "uTex", tex: t.bloomA.tex }], {
-        uTexel: texel,
-        uDir: [1.4, 0],
-      });
-      this.pass(this.programs.blur, t.bloomA, [{ name: "uTex", tex: t.bloomB.tex }], {
-        uTexel: texel,
-        uDir: [0, 1.4],
-      });
-      this.pass(this.programs.blur, t.pong, [{ name: "uTex", tex: t.ping.tex }], {
-        uTexel: texel,
-        uDir: [1.8, 0],
-      });
-      this.pass(this.programs.blur, t.bloomB, [{ name: "uTex", tex: t.pong.tex }], {
-        uTexel: texel,
-        uDir: [0, 1.8],
-      });
       this.pass(
-        this.programs.edge,
-        t.edge,
+        this.programs.look,
+        null,
         [
-          { name: "uTex", tex: t.ping.tex },
-          { name: "uBlur", tex: t.bloomB.tex },
+          { name: "uTex", tex: this.sourceTex },
+          { name: "uSmooth", tex: t.pong.tex },
         ],
         {
           uTexel: texel,
+          uSat: settings.saturation,
+          uLevels: settings.celLevels,
+          uBright: settings.brightness,
+          uContrast: settings.contrast,
           uLine: settings.lineStrength,
           uSoft: extras.inkSoft,
-        }
-      );
-      this.pass(
-        this.programs.composite,
-        null,
-        [
-          { name: "uCel", tex: t.cel.tex },
-          { name: "uBloom", tex: t.bloomA.tex },
-          { name: "uEdge", tex: t.edge.tex },
-          { name: "uSmooth", tex: t.ping.tex },
-        ],
-        {
-          uBloomAmt: extras.bloom,
+          uSkin: extras.skinProtect,
+          uWarm: extras.warmth,
+          uBloom: extras.bloom,
           uSharpen: extras.sharpen,
           uStyle: { i: STYLE_INDEX[styleId] || 0 },
         }
@@ -818,20 +660,11 @@
           this.cpuBusy = false;
         }
       };
-      if (!this.cpuReady) {
-        work();
-        this.cpuReady = true;
-        return;
-      }
-      if (typeof global.requestIdleCallback === "function") {
-        global.requestIdleCallback(work, { timeout: 32 });
-      } else {
-        global.setTimeout(work, 0);
-      }
+      global.setTimeout(work, 0);
     }
 
     processCpu(source, settings, styleId) {
-      const maxW = 420;
+      const maxW = 280;
       const scale = Math.min(1, maxW / this.width);
       const w = Math.max(2, Math.round(this.width * scale));
       const h = Math.max(2, Math.round(this.height * scale));
@@ -849,33 +682,10 @@
       const idx = (x, y) => (clamp(y, 0, h - 1) * w + clamp(x, 0, w - 1)) * 4;
       for (let y = 0; y < h; y += 1) {
         for (let x = 0; x < w; x += 1) {
-          let r = 0;
-          let g = 0;
-          let b = 0;
-          let wsum = 0;
           const i0 = idx(x, y);
-          const cr = s[i0];
-          const cg = s[i0 + 1];
-          const cb = s[i0 + 2];
-          for (let oy = -1; oy <= 1; oy += 1) {
-            for (let ox = -1; ox <= 1; ox += 1) {
-              const i = idx(x + ox, y + oy);
-              const dr = s[i] - cr;
-              const dg = s[i + 1] - cg;
-              const db = s[i + 2] - cb;
-              const wt = Math.exp(-(dr * dr + dg * dg + db * db) / (2 * 38 * 38));
-              r += s[i] * wt;
-              g += s[i + 1] * wt;
-              b += s[i + 2] * wt;
-              wsum += wt;
-            }
-          }
-          r = (r / wsum) * (1 - settings.smoothing) + cr * settings.smoothing * 0.15 + (r / wsum) * settings.smoothing * 0.85;
-          g = (g / wsum) * (1 - settings.smoothing) + cg * settings.smoothing * 0.15 + (g / wsum) * settings.smoothing * 0.85;
-          b = (b / wsum) * (1 - settings.smoothing) + cb * settings.smoothing * 0.15 + (b / wsum) * settings.smoothing * 0.85;
-          let rf = r / 255;
-          let gf = g / 255;
-          let bf = b / 255;
+          let rf = s[i0] / 255;
+          let gf = s[i0 + 1] / 255;
+          let bf = s[i0 + 2] / 255;
           const yv = Math.max(luma(rf, gf, bf), 0.001);
           const stepped = Math.round(yv * levels) / levels;
           const scaleY = (stepped * (1 - extras.skinProtect * 0.35) + yv * extras.skinProtect * 0.35) / yv;
@@ -907,12 +717,8 @@
             const q = idx(x + ox, y + oy);
             return luma(s[q] / 255, s[q + 1] / 255, s[q + 2] / 255);
           };
-          const gx =
-            -sampleL(-1, -1) - 2 * sampleL(-1, 0) - sampleL(-1, 1) +
-            sampleL(1, -1) + 2 * sampleL(1, 0) + sampleL(1, 1);
-          const gy =
-            -sampleL(-1, -1) - 2 * sampleL(0, -1) - sampleL(1, -1) +
-            sampleL(-1, 1) + 2 * sampleL(0, 1) + sampleL(1, 1);
+          const gx = -sampleL(-1, 0) + sampleL(1, 0);
+          const gy = -sampleL(0, -1) + sampleL(0, 1);
           const edge = Math.hypot(gx, gy) * settings.lineStrength;
           const ink = clamp((edge - 0.08) / 0.22, 0, 1);
           const inkRgb = styleId === "manga" ? 8 : 16;
@@ -930,11 +736,13 @@
     }
 
     render(source, settings, styleId, width, height) {
+      const started = typeof performance !== "undefined" ? performance.now() : Date.now();
       this.resize(width, height);
       if (this.lost) return;
       if (this.hardwareAccelerated && this.gl && this.targets) {
         try {
           this.renderGl(source, settings, styleId);
+          this.lastFrameMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - started;
           return;
         } catch (error) {
           console.warn("WebGL kare işlenemedi, CPU yedek denenecek.", error);
@@ -942,6 +750,7 @@
         }
       }
       this.renderCpu(source, settings, styleId);
+      this.lastFrameMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - started;
     }
 
     dispose() {
@@ -949,10 +758,6 @@
       this.glCanvas.removeEventListener("webglcontextlost", this.onLost, false);
       this.glCanvas.removeEventListener("webglcontextrestored", this.onRestored, false);
     }
-  }
-
-  function glTexture(gl) {
-    return gl.TEXTURE_2D;
   }
 
   global.AnimeEngine = AnimeEngine;

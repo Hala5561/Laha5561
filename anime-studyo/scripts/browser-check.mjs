@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import puppeteer from "puppeteer-core";
 
 const base = process.env.APP_URL || "http://127.0.0.1:3000";
@@ -36,6 +40,8 @@ async function runViewport(browser, viewport) {
     return canvas && canvas.width > 10 && canvas.height > 10;
   });
   await new Promise((resolve) => setTimeout(resolve, 400));
+  const previewLong = await page.$eval("#anime-canvas", (el) => Math.max(el.width, el.height));
+  if (previewLong > 720) fail(`${viewport.name}: preview canvas too large (${previewLong})`);
 
   const defaultStyle = await page.$eval(".style-btn.active", (el) => el.dataset.style);
   if (defaultStyle !== "cizgi-sinema") fail(`${viewport.name}: default style is ${defaultStyle}`);
@@ -78,6 +84,52 @@ async function runViewport(browser, viewport) {
 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
   if (overflow) fail(`${viewport.name}: horizontal overflow`);
+
+  {
+    const work = await mkdtemp(path.join(tmpdir(), "anime-browser-"));
+    const sample = path.join(work, "ornek.mp4");
+    const made = spawnSync(
+      "ffmpeg",
+      ["-y", "-f", "lavfi", "-i", "testsrc=size=960x540:rate=24:duration=1.4", "-f", "lavfi", "-i", "sine=frequency=520:duration=1.4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", sample],
+      { encoding: "utf8" }
+    );
+    if (made.status !== 0) fail(`sample mp4 oluşturulamadı: ${made.stderr}`);
+    await page.click('[data-view="donustur"]');
+    const input = await page.$("#file-input");
+    await input.uploadFile(sample);
+    await page.waitForSelector("#preview-wrap:not([hidden])");
+    await page.waitForFunction(() => {
+      const canvas = document.getElementById("anime-canvas");
+      return canvas && canvas.width > 10;
+    });
+    const uiAlive = await page.evaluate(() => {
+      const start = performance.now();
+      document.getElementById("theme-toggle").click();
+      return performance.now() - start;
+    });
+    if (uiAlive > 250) fail(`upload froze the UI (${uiAlive}ms)`);
+    await page.$eval("#source-video", (video) => video.pause());
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    const idleFps = await page.$eval("#preview-fps", (el) => el.textContent);
+    if (idleFps !== "0 FPS") fail(`${viewport.name}: paused preview kept rendering (${idleFps})`);
+    await page.$eval("#source-video", (video) => video.play());
+    const convertLabel = await page.$eval("#convert-btn", (el) => el.textContent);
+    if (!/Dönüştür/.test(convertLabel)) fail("convert button label missing");
+    await page.click("#convert-btn");
+    await page.waitForFunction(() => {
+      const label = document.getElementById("progress-label")?.textContent || "";
+      return /%[1-9]/.test(label) || label === "%100";
+    }, { timeout: 20000 });
+    await page.waitForSelector("#result-wrap:not([hidden])", { timeout: 60000 });
+    await page.waitForFunction(() => {
+      const video = document.getElementById("result-video");
+      const link = document.getElementById("download-video");
+      return video && video.src && link && link.href && /%100/.test(document.getElementById("progress-label")?.textContent || "");
+    }, { timeout: 15000 });
+    const downloadName = await page.$eval("#download-video", (el) => el.getAttribute("download") || el.href);
+    if (!/mp4|webm|download/i.test(downloadName)) fail(`download button not ready (${downloadName})`);
+    await rm(work, { recursive: true, force: true });
+  }
 
   if (pageErrors.length) fail(`${viewport.name} page errors: ${pageErrors.join(" | ")}`);
   const serious = consoleErrors.filter((text) => !/favicon|Download the React DevTools/i.test(text));

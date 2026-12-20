@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#7c5cff">
-  <meta name="description" content="AnimeStüdyo — tarayıcıda çalışan, ömür boyu ücretsiz Video ve Fotoğraf → HD Çizgi Sinema dönüştürücü.">
+  <meta name="description" content="AnimeStüdyo — ömür boyu ücretsiz Video ve Fotoğraf → HD Çizgi Sinema dönüştürücü. Varsayılan yol donmayan sunucu HD MP4 dönüşümüdür.">
   <title>AnimeStüdyo</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -38,8 +38,8 @@
 
   <main id="icerik">
     <p class="hero-note">
-      Ömür boyu ücretsiz. Video ve fotoğraflar cihazınızda, GPU hızlandırmalı WebGL hattıyla
-      HD çizgi sinema görünümüne dönüşür. Sunucuya yükleme beklenmez.
+      Ömür boyu ücretsiz. Canlı önizleme cihazınızda hafif WebGL hattıyla çalışır.
+      Tam video için varsayılan yol donmayan <strong>Hızlı Sunucu HD MP4</strong> dönüşümüdür.
     </p>
 
     <section id="view-donustur" class="view active">
@@ -114,8 +114,19 @@
             </label>
           </div>
 
+          <fieldset class="mode-toggle">
+            <legend>Dönüştürme yolu</legend>
+            <label>
+              <input type="radio" name="convert-mode" value="server" checked>
+              Hızlı Sunucu HD MP4 (Donmasız)
+            </label>
+            <label>
+              <input type="radio" name="convert-mode" value="browser">
+              Tarayıcıda Dönüştür (Çevrimdışı)
+            </label>
+          </fieldset>
           <div class="row wrap">
-            <button type="button" id="convert-btn" class="btn accent" disabled>Tam videoyu dönüştür</button>
+            <button type="button" id="convert-btn" class="btn accent" disabled>Dönüştür</button>
             <button type="button" id="cancel-btn" class="btn ghost" hidden>İptal Et</button>
             <button type="button" id="png-btn" class="btn" disabled>Kareyi PNG indir</button>
             <button type="button" id="save-history-btn" class="btn ghost" disabled>Geçmişe kaydet</button>
@@ -132,7 +143,7 @@
           </div>
           <div id="result-wrap" class="result" hidden>
             <video id="result-video" controls playsinline></video>
-            <a id="download-video" class="btn" download="animestudyo-hd.webm">Anime videoyu indir</a>
+            <a id="download-video" class="btn" download="animestudyo-hd.mp4">Anime videoyu indir</a>
           </div>
           <p id="status-line" class="muted" role="status"></p>
         </div>
@@ -173,21 +184,21 @@
       <h1>Nasıl kullanılır?</h1>
       <div class="guide">
         <article>
-          <h2>Tarayıcı motoru</h2>
+          <h2>Dönüştürme</h2>
           <ul>
             <li>Dosya seçin veya <strong>Örnek Video ile Dene</strong> düğmesine basın.</li>
             <li>Varsayılan stil <strong>Çizgi Sinema HD</strong>’dir; Ghibli, Shinkai, Modern Anime, Suluboya ve Cyberpunk da hazırdır.</li>
-            <li>Önce / Sonra kaydırıcısıyla orijinal ile HD çizgi sinema karesini canlı karşılaştırın.</li>
+            <li>Önce / Sonra kaydırıcısıyla orijinal ile HD çizgi sinema karesini canlı karşılaştırın. Önizleme uzun kenarda en fazla 720 pikseldir.</li>
             <li>Çözünürlük olarak HD 720p, Full HD 1080p veya orijinal boyutu seçin. Oran korunur, görüntü gerilmez.</li>
-            <li>Tam video dönüştürme cihazınızda GPU ile işlenir; ses mümkünse korunur. İptal Et anında durdurur.</li>
+            <li>Varsayılan <strong>Dönüştür</strong> yolu Hızlı Sunucu HD MP4’tür. İsterseniz Tarayıcıda Dönüştür (Çevrimdışı) seçeneğini kullanın.</li>
           </ul>
         </article>
         <article>
           <h2>Gizlilik</h2>
           <ul>
-            <li>Video ve fotoğraf içeriği dönüştürme için sunucuya gönderilmez.</li>
-            <li>Yalnızca sizin kaydettiğiniz ön ayarlar ve geçmiş özetleri saklanır.</li>
-            <li>Küçük resimler 150 KB ile sınırlıdır.</li>
+            <li>Sunucu HD MP4 modunda video dönüştürme için yüklenir; iş dosyaları 30 dakika sonra silinir.</li>
+            <li>Tarayıcıda Dönüştür ve fotoğraf PNG indirme cihazınızda kalır.</li>
+            <li>Kaydettiğiniz ön ayarlar ve geçmiş özetleri saklanır. Küçük resimler 150 KB ile sınırlıdır.</li>
           </ul>
         </article>
         <article>

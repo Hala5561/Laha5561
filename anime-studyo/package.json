@@ -8,7 +8,7 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node server/index.js",
-    "test": "node --check public/anime-engine.js && node --check public/app.js && node --test tests/*.test.mjs && python3 -m py_compile desktop-converter/anime_cevirici.py && node tests/check-gitignore.mjs && node tests/shader-check.mjs",
+    "test": "node --check public/anime-engine.js && node --check public/app.js && node --check server/index.js && node --check server/convert.js && node --test tests/*.test.mjs && python3 -m py_compile desktop-converter/anime_cevirici.py && node tests/check-gitignore.mjs && node tests/shader-check.mjs",
     "check:browser": "node scripts/browser-check.mjs"
   },
   "engines": {
@@ -17,6 +17,8 @@
   "license": "MIT",
   "dependencies": {
     "express": "^5.1.0",
+    "ffmpeg-static": "^5.3.0",
+    "multer": "^2.5.0",
     "pg": "^8.16.3"
   },
   "devDependencies": {
