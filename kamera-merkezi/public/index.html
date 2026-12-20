@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="description" content="KameraMerkezi — kendi yetkili kameralarınız için Türkçe çoklu izleme paneli.">
+  <title>KameraMerkezi</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip" href="#icerik">İçeriğe geç</a>
+
+  <section id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <img src="/favicon.svg" alt="" width="52" height="52">
+      <h1>KameraMerkezi</h1>
+      <p class="lead">Kendi kameralarınızı tek panelden izleyin. Ömür boyu ücretsizdir.</p>
+      <div class="auth-tabs">
+        <button type="button" id="tab-login" class="active">Giriş</button>
+        <button type="button" id="tab-register">Kayıt Ol</button>
+      </div>
+      <form id="auth-form" class="stack">
+        <label for="username">Kullanıcı adı</label>
+        <input id="username" name="username" autocomplete="username" minlength="3" maxlength="32" required>
+        <label for="password">Şifre</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" minlength="6" required>
+        <button type="submit" class="btn primary" id="auth-submit">Giriş Yap</button>
+      </form>
+      <p id="auth-error" class="error" hidden></p>
+      <p class="honest-note">Yalnızca size ait, yetkili kameraları ekleyin. Başkasının kamerasına izinsiz erişim yasaktır.</p>
+    </div>
+  </section>
+
+  <div id="app-shell" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <img src="/favicon.svg" alt="" width="36" height="36">
+        <div>
+          <strong>KameraMerkezi</strong>
+          <span id="user-label">Panel</span>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span id="storage-pill" class="pill">Depolama…</span>
+        <button type="button" id="install-btn" class="btn install-btn">📲 Uygulamayı Yükle</button>
+        <button type="button" id="theme-toggle" class="icon-btn" aria-label="Temayı değiştir">◐</button>
+        <button type="button" id="logout-btn" class="btn">Çıkış</button>
+      </div>
+    </header>
+
+    <nav class="nav" aria-label="Bölümler">
+      <button type="button" data-view="izle" class="active">İzle</button>
+      <button type="button" data-view="kameralar">Kameralar</button>
+      <button type="button" data-view="olaylar">Olaylar</button>
+      <button type="button" data-view="rehber">RTSP Rehberi</button>
+    </nav>
+
+    <main id="icerik">
+      <section id="view-izle" class="view active">
+        <div class="toolbar">
+          <h1>Canlı izleme</h1>
+          <div class="grid-switch" role="group" aria-label="Izgara düzeni">
+            <button type="button" data-grid="1" class="active">1'li</button>
+            <button type="button" data-grid="4">4'lü</button>
+            <button type="button" data-grid="9">9'lu</button>
+          </div>
+        </div>
+        <p class="lead">Kendi kameralarınızı 1, 4 veya 9'lu düzende izleyin. Her kareden anlık fotoğraf alabilir, hareket algılamayı açabilirsiniz.</p>
+        <div id="camera-grid" class="camera-grid grid-1"></div>
+        <p id="empty-grid" class="empty" hidden>Henüz kamera yok. Kameralar sekmesinden demo veya WebRTC kamera ekleyin.</p>
+      </section>
+
+      <section id="view-kameralar" class="view">
+        <h1>Kamera yönetimi</h1>
+        <p class="lead">Telefon/PC WebRTC, HLS, MJPEG veya demo test kamerası ekleyin.</p>
+        <form id="camera-form" class="panel stack">
+          <label for="camera-name">Kamera adı</label>
+          <input id="camera-name" maxlength="60" required placeholder="Salon kamerası">
+          <label for="camera-type">Kaynak türü</label>
+          <select id="camera-type">
+            <option value="demo">Demo / Test Kamerası</option>
+            <option value="webrtc">Telefon / Bilgisayar Kamerası (WebRTC Canlı Yayın)</option>
+            <option value="hls">HLS Canlı Yayın (.m3u8)</option>
+            <option value="mjpeg">MJPEG / HTTP Görüntü Akışı</option>
+          </select>
+          <div id="url-fields" hidden>
+            <label for="camera-url">Yayın adresi</label>
+            <input id="camera-url" type="url" placeholder="https://ornek.local/stream.m3u8">
+          </div>
+          <div id="interval-fields" hidden>
+            <label for="camera-interval">Anlık görüntü aralığı (1–10 sn)</label>
+            <input id="camera-interval" type="number" min="1" max="10" value="3">
+          </div>
+          <button type="submit" class="btn primary">Kamera Ekle</button>
+        </form>
+        <p id="camera-error" class="error" hidden></p>
+        <div id="camera-list" class="camera-list"></div>
+      </section>
+
+      <section id="view-olaylar" class="view">
+        <h1>Olaylar</h1>
+        <p class="lead">Hareket algılama ve kaydedilen anlık fotoğraflar burada listelenir.</p>
+        <div id="event-list" class="event-list"></div>
+      </section>
+
+      <section id="view-rehber" class="view">
+        <h1>RTSP → HLS kurulum rehberi</h1>
+        <p class="lead">Yerel RTSP/ONVIF ev kameralarınızı KameraMerkezi'ne HLS olarak bağlamak için kendi ağınızdaki bir köprü kullanın.</p>
+        <article class="panel">
+          <h2>1. Kameranızın RTSP adresini öğrenin</h2>
+          <p>Kendi kameranızın kılavuzundan veya üretici uygulamasından RTSP yolunu alın. Örnek biçim: <code>rtsp://kullanici:sifre@192.168.1.50:554/stream1</code></p>
+        </article>
+        <article class="panel">
+          <h2>2. MediaMTX ile HLS'e çevirin</h2>
+          <p>Aynı ağdaki bir bilgisayarda MediaMTX çalıştırın ve yapılandırmaya kendi kameranızı ekleyin:</p>
+          <pre>paths:
+  salon:
+    source: rtsp://kullanici:sifre@192.168.1.50:554/stream1</pre>
+          <p>MediaMTX HLS çıkışı genellikle <code>http://BILGISAYAR-IP:8888/salon/index.m3u8</code> olur. Bu adresi KameraMerkezi'nde HLS kamera olarak ekleyin.</p>
+        </article>
+        <article class="panel">
+          <h2>3. ffmpeg alternatifi</h2>
+          <pre>ffmpeg -rtsp_transport tcp -i "rtsp://kullanici:sifre@192.168.1.50:554/stream1" \
+  -c:v copy -c:a aac -f hls -hls_time 2 -hls_list_size 6 \
+  -hls_flags delete_segments /var/www/hls/salon.m3u8</pre>
+          <p>Oluşan <code>.m3u8</code> dosyasını yerel bir HTTP sunucusuyla yayınlayıp panele ekleyin.</p>
+        </article>
+        <article class="panel">
+          <h2>4. MJPEG kameralar</h2>
+          <p>Kameranız doğrudan MJPEG veya JPEG anlık görüntü veriyorsa adresi MJPEG kaynağı olarak ekleyin. Anlık görüntü adresleri 1–10 saniyede bir yenilenir.</p>
+        </article>
+        <p class="honest-note">Bu rehber yalnızca sizin sahip olduğunuz veya izniniz olan kameralar içindir. Köprüyü internete açık bırakmayın; mümkünse yalnızca yerel ağda tutun.</p>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/vendor/hls.min.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
