@@ -19,14 +19,23 @@ const DESKTOP_FILES = [
 ];
 
 const STYLES = new Set([
-  "klasik",
+  "cizgi-sinema",
   "ghibli",
+  "shinkai",
+  "modern",
+  "suluboya",
   "cyberpunk",
+  "klasik",
   "manga",
   "shonen",
+  "Çizgi Sinema HD",
+  "Studio Ghibli",
+  "Makoto Shinkai",
+  "Modern Anime",
+  "Suluboya Masal",
+  "Cyberpunk Neon",
   "Klasik Anime",
   "Ghibli Pastel",
-  "Cyberpunk Neon",
   "Manga Siyah-Beyaz",
   "Shonen Canlı",
 ]);

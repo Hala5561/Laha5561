@@ -1,18 +1,23 @@
 AnimeStüdyo — Masaüstü AI Dönüştürücü
 ====================================
 
-Bu paket, bilgisayarınızda video ve fotoğrafları anime görünümüne çeviren
-bağımsız bir Python 3 aracıdır. Windows, macOS ve Linux üzerinde çalışır.
+Bu paket, bilgisayarınızda video ve fotoğrafları HD çizgi sinema / anime
+görünümüne çeviren bağımsız bir Python 3 aracıdır. Windows, macOS ve Linux
+üzerinde çalışır.
 
-İki mod vardır:
-  1) Hızlı Anime Modu
+Üç mod vardır:
+  1) Çizgi Sinema HD  (--mod cizgi-sinema)
+     Kenar koruyan bilateral yumuşatma, yumuşak cel gölgeleme, DoG/Sobel
+     mürekkep çizgileri ve HD keskinleştirme. Varsayılan hızlı sinema modudur.
+
+  2) Hızlı Anime Modu  (--mode fast)
      OpenCV ile kenar koruyan yumuşatma, renk kuantlama ve mürekkep çizgileri.
-     Her işlemcide hızlıdır. ffmpeg varsa orijinal ses kopyalanır.
 
-  2) Gerçek Yapay Zeka Modu (AnimeGANv2 ONNX)
+  3) Gerçek Yapay Zeka Modu (AnimeGANv2 ONNX)
      --mode ai ile hayao, shinkai veya paprika stillerinden birini seçin.
      İlk çalıştırmada açık kaynak AnimeGANv2 ONNX ağırlıkları indirilir.
-     Ağ, kareleri gerçek sinir ağıyla animeleştirir. Orijinal ses ffmpeg ile korunur.
+     GPU varsa sırasıyla CUDA, DirectML, CoreML denenir; yoksa çok iş
+     parçacıklı CPU kullanılır. Orijinal ses ffmpeg ile korunur.
 
 Hızlı başlangıç
 ---------------
@@ -24,8 +29,9 @@ macOS/Linux:
 Komut satırı
 ------------
   python3 anime_cevirici.py
-  python3 anime_cevirici.py --input tatil.mp4 --mode fast
-  python3 anime_cevirici.py --input tatil.mp4 --mode ai --style hayao
+  python3 anime_cevirici.py --input tatil.mp4 --mod cizgi-sinema --kalite hd
+  python3 anime_cevirici.py --input tatil.mp4 --mod cizgi-sinema --kalite fullhd
+  python3 anime_cevirici.py --input tatil.mp4 --mode ai --style hayao --kalite hd
   python3 anime_cevirici.py --input kare.jpg --mode ai --style shinkai --output anime.png
   python3 anime_cevirici.py --input klip.mp4 --mode fast --fps 24 --width 1280
 
@@ -33,7 +39,9 @@ Seçenekler
 ----------
   --input     Kaynak video veya fotoğraf
   --output    Çıktı dosyası (verilmezse cikti/ klasörüne yazılır)
-  --mode      fast veya ai
+  --mode      cizgi-sinema, fast veya ai
+  --mod       --mode ile aynı; cizgi-sinema için önerilir
+  --kalite    hd (1280×720) veya fullhd (1920×1080); oran korunur
   --style     hayao, shinkai veya paprika (yalnızca ai)
   --fps       Çıktı kare hızı
   --width     Çıktı genişliği (oran korunur)
@@ -44,6 +52,7 @@ Gerekli yazılımlar
   Python 3.9+
   pip paketleri: opencv-python, numpy, onnxruntime, tqdm
   ffmpeg (önerilir; video sesi için)
+  İsteğe bağlı GPU: onnxruntime-gpu (CUDA), onnxruntime-directml (Windows)
 
 Eksik paket olursa araç Türkçe hata verir ve kurulumu önerebilir:
   python3 -m pip install -r requirements.txt
@@ -56,5 +65,5 @@ ffmpeg yoksa:
 Notlar
 ------
   Yapay zeka ağırlıkları models/ klasörüne iner, tekrar indirilmez.
-  Uzun videolar işlemci hızına göre sürebilir. İlerleme çubuğu gösterilir.
+  Uzun videolar işlemci / GPU hızına göre sürebilir. İlerleme çubuğu gösterilir.
   Bu araç ömür boyu ücretsizdir.

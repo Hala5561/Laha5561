@@ -13,6 +13,7 @@ const demoCanvas = document.getElementById("demo-canvas");
 const compareSlider = document.getElementById("compare-slider");
 const compareHandle = document.getElementById("compare-handle");
 const convertBtn = document.getElementById("convert-btn");
+const cancelBtn = document.getElementById("cancel-btn");
 const pngBtn = document.getElementById("png-btn");
 const saveHistoryBtn = document.getElementById("save-history-btn");
 const progressWrap = document.getElementById("progress-wrap");
@@ -27,6 +28,13 @@ const presetForm = document.getElementById("preset-form");
 const presetName = document.getElementById("preset-name");
 const presetList = document.getElementById("preset-list");
 const historyList = document.getElementById("history-list");
+const resolutionSelect = document.getElementById("resolution");
+const exportHud = document.getElementById("export-hud");
+const hudBadge = document.getElementById("hud-badge");
+const hudFps = document.getElementById("hud-fps");
+const hudPct = document.getElementById("hud-pct");
+const hudTime = document.getElementById("hud-time");
+const previewFps = document.getElementById("preview-fps");
 
 const SETTINGS_KEYS = ["lineStrength", "saturation", "smoothing", "celLevels", "brightness", "contrast"];
 const VALUE_IDS = {
@@ -39,20 +47,31 @@ const VALUE_IDS = {
 };
 
 const engine = new AnimeEngine(animeCanvas);
-const originalCtx = originalCanvas.getContext("2d");
-const demoCtx = demoCanvas.getContext("2d");
+const originalCtx = originalCanvas.getContext("2d", { alpha: false, desynchronized: true });
+const demoCtx = demoCanvas.getContext("2d", { alpha: false });
 
-let currentStyle = "klasik";
+let currentStyle = ANIME_DEFAULT_STYLE || "cizgi-sinema";
 let sourceKind = null;
 let objectUrl = null;
 let demoRunning = false;
 let demoStart = 0;
 let rafId = 0;
+let videoFrameId = 0;
 let converting = false;
+let exportAbort = false;
 let lastMeta = { filename: "", duration: 0, width: 0, height: 0 };
 let deferredPrompt = null;
-let audioCtx = null;
-let mediaSource = null;
+let frameTimes = [];
+let lastPreviewFps = 0;
+
+const audioGraph = {
+  ctx: null,
+  source: null,
+  video: null,
+  speaker: null,
+  exportGain: null,
+  dest: null,
+};
 
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
@@ -123,6 +142,7 @@ document.querySelectorAll(".style-btn").forEach((btn) => {
 SETTINGS_KEYS.forEach((key) => {
   document.getElementById(key).addEventListener("input", (event) => {
     document.getElementById(VALUE_IDS[key]).textContent = event.target.value;
+    if (!converting) renderFrame();
   });
 });
 
@@ -134,18 +154,28 @@ function setCompare(value) {
 
 compareSlider.addEventListener("input", () => setCompare(compareSlider.value));
 
-function fitSize(width, height) {
-  const maxW = window.innerWidth < 700 ? 480 : 720;
-  const scale = Math.min(1, maxW / Math.max(width, 1));
+function even(value) {
+  return AnimeSize.even(value);
+}
+
+function currentRawSize() {
+  const source = currentSource();
+  if (!source) return { width: lastMeta.width || 1280, height: lastMeta.height || 720 };
   return {
-    width: Math.max(2, Math.round(width * scale)),
-    height: Math.max(2, Math.round(height * scale)),
+    width: source.videoWidth || source.naturalWidth || source.width || lastMeta.width,
+    height: source.videoHeight || source.naturalHeight || source.height || lastMeta.height,
   };
 }
 
+function activeSize() {
+  const raw = currentRawSize();
+  if (converting) return AnimeSize.exportSize(raw.width, raw.height, resolutionSelect.value);
+  return AnimeSize.previewSize(raw.width, raw.height);
+}
+
 function drawDemoFrame(time) {
-  const w = 960;
-  const h = 540;
+  const w = 1280;
+  const h = 720;
   if (demoCanvas.width !== w || demoCanvas.height !== h) {
     demoCanvas.width = w;
     demoCanvas.height = h;
@@ -160,72 +190,72 @@ function drawDemoFrame(time) {
 
   demoCtx.fillStyle = "#ffe08a";
   demoCtx.beginPath();
-  demoCtx.arc(760, 110, 54, 0, Math.PI * 2);
+  demoCtx.arc(980, 140, 72, 0, Math.PI * 2);
   demoCtx.fill();
 
   demoCtx.fillStyle = "rgba(255,255,255,0.85)";
-  for (let i = 0; i < 4; i += 1) {
-    const x = ((t * 28 + i * 220) % (w + 160)) - 80;
-    const y = 70 + i * 18;
+  for (let i = 0; i < 5; i += 1) {
+    const x = ((t * 36 + i * 260) % (w + 180)) - 90;
+    const y = 90 + i * 22;
     demoCtx.beginPath();
-    demoCtx.ellipse(x, y, 70, 24, 0, 0, Math.PI * 2);
-    demoCtx.ellipse(x + 40, y + 6, 50, 20, 0, 0, Math.PI * 2);
+    demoCtx.ellipse(x, y, 90, 30, 0, 0, Math.PI * 2);
+    demoCtx.ellipse(x + 50, y + 8, 64, 24, 0, 0, Math.PI * 2);
     demoCtx.fill();
   }
 
   demoCtx.fillStyle = "#7dcf8a";
   demoCtx.beginPath();
-  demoCtx.moveTo(0, 340);
-  demoCtx.quadraticCurveTo(180, 250, 360, 340);
-  demoCtx.quadraticCurveTo(560, 250, 760, 350);
-  demoCtx.lineTo(w, 360);
+  demoCtx.moveTo(0, 450);
+  demoCtx.quadraticCurveTo(240, 330, 480, 450);
+  demoCtx.quadraticCurveTo(760, 330, 1020, 460);
+  demoCtx.lineTo(w, 470);
   demoCtx.lineTo(w, h);
   demoCtx.lineTo(0, h);
   demoCtx.fill();
 
   demoCtx.fillStyle = "#4f8f62";
-  demoCtx.fillRect(0, 400, w, 140);
+  demoCtx.fillRect(0, 530, w, 190);
 
-  for (let i = 0; i < 6; i += 1) {
-    const x = 70 + i * 150;
+  for (let i = 0; i < 7; i += 1) {
+    const x = 80 + i * 170;
     demoCtx.fillStyle = i % 2 ? "#d96b7c" : "#6d7cff";
-    demoCtx.fillRect(x, 250 - (i % 3) * 24, 70, 160 + (i % 3) * 24);
+    demoCtx.fillRect(x, 330 - (i % 3) * 28, 86, 210 + (i % 3) * 28);
     demoCtx.fillStyle = "#ffe9a8";
     for (let wy = 0; wy < 4; wy += 1) {
       for (let wx = 0; wx < 2; wx += 1) {
-        demoCtx.fillRect(x + 12 + wx * 26, 266 + wy * 28, 14, 16);
+        demoCtx.fillRect(x + 14 + wx * 32, 350 + wy * 34, 16, 18);
       }
     }
   }
 
-  const walk = 180 + ((t * 70) % 520);
+  const walk = 220 + ((t * 90) % 720);
   demoCtx.fillStyle = "#2b2144";
   demoCtx.beginPath();
-  demoCtx.arc(walk, 392, 16, 0, Math.PI * 2);
+  demoCtx.arc(walk, 522, 20, 0, Math.PI * 2);
   demoCtx.fill();
-  demoCtx.fillRect(walk - 10, 408, 20, 36);
-  demoCtx.fillRect(walk - 18, 418, 10, 8);
-  demoCtx.fillRect(walk + 8, 418, 10, 8);
+  demoCtx.fillRect(walk - 12, 542, 24, 46);
+  demoCtx.fillRect(walk - 22, 554, 12, 10);
+  demoCtx.fillRect(walk + 10, 554, 12, 10);
   demoCtx.fillStyle = "#ff6b9d";
-  demoCtx.fillRect(walk - 12, 408, 24, 16);
+  demoCtx.fillRect(walk - 14, 542, 28, 20);
 
   demoCtx.fillStyle = "#2f6d45";
   demoCtx.beginPath();
-  demoCtx.moveTo(860, 400);
-  demoCtx.lineTo(900, 300);
-  demoCtx.lineTo(940, 400);
+  demoCtx.moveTo(1140, 530);
+  demoCtx.lineTo(1190, 400);
+  demoCtx.lineTo(1240, 530);
   demoCtx.fill();
   demoCtx.fillStyle = "#6b4226";
-  demoCtx.fillRect(892, 400, 16, 36);
+  demoCtx.fillRect(1182, 530, 18, 46);
 
   demoCtx.strokeStyle = "#243044";
   demoCtx.lineWidth = 2;
-  for (let i = 0; i < 3; i += 1) {
-    const bx = 120 + i * 90 + Math.sin(t + i) * 20;
-    const by = 150 + Math.cos(t * 1.4 + i) * 12;
+  for (let i = 0; i < 4; i += 1) {
+    const bx = 160 + i * 110 + Math.sin(t + i) * 24;
+    const by = 190 + Math.cos(t * 1.4 + i) * 14;
     demoCtx.beginPath();
     demoCtx.moveTo(bx, by);
-    demoCtx.quadraticCurveTo(bx + 10, by - 8, bx + 20, by);
+    demoCtx.quadraticCurveTo(bx + 12, by - 10, bx + 24, by);
     demoCtx.stroke();
   }
 }
@@ -237,6 +267,14 @@ function currentSource() {
   return null;
 }
 
+function noteFrame() {
+  const now = performance.now();
+  frameTimes.push(now);
+  while (frameTimes.length && now - frameTimes[0] > 1000) frameTimes.shift();
+  lastPreviewFps = frameTimes.length;
+  if (previewFps) previewFps.textContent = `${lastPreviewFps} FPS`;
+}
+
 function renderFrame() {
   const source = currentSource();
   if (!source) return;
@@ -244,52 +282,62 @@ function renderFrame() {
   const rawW = source.videoWidth || source.naturalWidth || source.width;
   const rawH = source.videoHeight || source.naturalHeight || source.height;
   if (!rawW || !rawH) return;
-  const size = fitSize(rawW, rawH);
+  const size = activeSize();
   if (originalCanvas.width !== size.width || originalCanvas.height !== size.height) {
     originalCanvas.width = size.width;
     originalCanvas.height = size.height;
   }
-  if (animeCanvas.width !== size.width || animeCanvas.height !== size.height) {
-    animeCanvas.width = size.width;
-    animeCanvas.height = size.height;
-    if (engine.mode === "webgl2") {
-      try {
-        engine.initGl();
-      } catch {
-        engine.gl = null;
-        engine.ctx = animeCanvas.getContext("2d", { willReadFrequently: true });
-        engine.mode = "2d";
-      }
-    }
-  }
   originalCtx.drawImage(source, 0, 0, size.width, size.height);
-  engine.render(originalCanvas, currentSettings(), currentStyle);
+  engine.render(source, currentSettings(), currentStyle, size.width, size.height);
   lastMeta.width = rawW;
   lastMeta.height = rawH;
+  noteFrame();
 }
 
-function loop() {
-  renderFrame();
-  rafId = requestAnimationFrame(loop);
+function stopLoop() {
+  cancelAnimationFrame(rafId);
+  rafId = 0;
+  if (videoFrameId && sourceVideo.cancelVideoFrameCallback) {
+    sourceVideo.cancelVideoFrameCallback(videoFrameId);
+  }
+  videoFrameId = 0;
+}
+
+function scheduleLoop() {
+  if (!sourceKind) return;
+  if (sourceKind === "video" && typeof sourceVideo.requestVideoFrameCallback === "function") {
+    videoFrameId = sourceVideo.requestVideoFrameCallback(() => {
+      renderFrame();
+      scheduleLoop();
+    });
+    return;
+  }
+  rafId = requestAnimationFrame(() => {
+    renderFrame();
+    scheduleLoop();
+  });
 }
 
 function startLoop() {
-  cancelAnimationFrame(rafId);
+  stopLoop();
   previewWrap.hidden = false;
   convertBtn.disabled = sourceKind === "image";
   pngBtn.disabled = false;
   saveHistoryBtn.disabled = false;
-  enginePill.textContent = engine.mode === "webgl2"
-    ? "Motor: WebGL2 GPU anime hattı"
-    : "Motor: 2D Canvas yedek hattı";
-  loop();
+  enginePill.textContent = engine.hardwareAccelerated
+    ? `Motor: ${engine.backendLabel} · Çizgi Sinema HD hattı`
+    : "Motor: hafif CPU yedek hattı";
+  renderFrame();
+  scheduleLoop();
 }
 
 function stopMedia() {
   demoRunning = false;
+  stopLoop();
   sourceVideo.pause();
   sourceVideo.removeAttribute("src");
   sourceVideo.load();
+  engine.reset();
   if (objectUrl) {
     URL.revokeObjectURL(objectUrl);
     objectUrl = null;
@@ -301,8 +349,8 @@ function startDemo() {
   sourceKind = "demo";
   demoRunning = true;
   demoStart = performance.now();
-  lastMeta = { filename: "ornek-sahne.webm", duration: 6, width: 960, height: 540 };
-  statusLine.textContent = "Örnek sahne hazır. Stilleri ve Önce / Sonra kaydırıcısını deneyin.";
+  lastMeta = { filename: "ornek-sahne.webm", duration: 6, width: 1280, height: 720 };
+  statusLine.textContent = "Örnek sahne hazır. Çizgi Sinema HD ve Önce / Sonra kaydırıcısını deneyin.";
   startLoop();
 }
 
@@ -335,8 +383,10 @@ function loadVideo(file) {
       width: sourceVideo.videoWidth,
       height: sourceVideo.videoHeight,
     };
+    sourceVideo.muted = true;
+    sourceVideo.loop = true;
     sourceVideo.play().catch(() => {});
-    statusLine.textContent = "Video yüklendi. Önizleme cihazınızda işleniyor.";
+    statusLine.textContent = "Video yüklendi. GPU hattı kareleri oynatmayla kilitli işliyor.";
     startLoop();
   };
   sourceVideo.onerror = () => {
@@ -367,6 +417,9 @@ dropzone.addEventListener("drop", (event) => {
 
 function pickMime() {
   const types = [
+    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+    "video/mp4;codecs=avc1.4D401E,mp4a.40.2",
+    "video/mp4;codecs=avc1.42E01E",
     "video/mp4",
     "video/webm;codecs=vp9,opus",
     "video/webm;codecs=vp8,opus",
@@ -375,19 +428,58 @@ function pickMime() {
   return types.find((type) => window.MediaRecorder && MediaRecorder.isTypeSupported(type)) || "";
 }
 
+function bitrateFor(mode, width, height) {
+  const pixels = width * height;
+  if (mode === "fullhd" || pixels >= 1920 * 1000) return 12_000_000;
+  if (mode === "hd" || pixels >= 1280 * 700) return 8_000_000;
+  return Math.max(6_000_000, Math.round(pixels * 8));
+}
+
+function ensureAudioGraph(video) {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC || !video) return null;
+  try {
+    audioGraph.ctx = audioGraph.ctx || new AC();
+    if (audioGraph.ctx.state === "suspended") audioGraph.ctx.resume().catch(() => {});
+    if (audioGraph.video !== video) {
+      audioGraph.source = null;
+      audioGraph.video = video;
+    }
+    if (!audioGraph.source) {
+      audioGraph.source = audioGraph.ctx.createMediaElementSource(video);
+      audioGraph.speaker = audioGraph.ctx.createGain();
+      audioGraph.exportGain = audioGraph.ctx.createGain();
+      audioGraph.speaker.gain.value = 0;
+      audioGraph.exportGain.gain.value = 1;
+      audioGraph.source.connect(audioGraph.speaker);
+      audioGraph.speaker.connect(audioGraph.ctx.destination);
+      audioGraph.source.connect(audioGraph.exportGain);
+    }
+    return audioGraph;
+  } catch {
+    return audioGraph.source ? audioGraph : null;
+  }
+}
+
 function attachAudio(video, canvasStream) {
   const tracks = [...canvasStream.getVideoTracks()];
-  try {
-    if (video && !video.muted && sourceKind === "video") {
-      audioCtx = audioCtx || new AudioContext();
-      if (!mediaSource) mediaSource = audioCtx.createMediaElementSource(video);
-      const dest = audioCtx.createMediaStreamDestination();
-      mediaSource.connect(dest);
-      dest.stream.getAudioTracks().forEach((track) => tracks.push(track));
+  const graph = ensureAudioGraph(video);
+  if (graph && graph.source && graph.exportGain) {
+    try {
+      if (graph.dest) {
+        try {
+          graph.exportGain.disconnect(graph.dest);
+        } catch {
+          // already disconnected
+        }
+      }
+      graph.dest = graph.ctx.createMediaStreamDestination();
+      graph.exportGain.connect(graph.dest);
+      graph.dest.stream.getAudioTracks().forEach((track) => tracks.push(track));
       return new MediaStream(tracks);
+    } catch {
+      // güvenli yedek
     }
-  } catch {
-    // güvenli yedek
   }
   try {
     const captured = video && (video.captureStream || video.mozCaptureStream);
@@ -400,29 +492,58 @@ function attachAudio(video, canvasStream) {
   return new MediaStream(tracks);
 }
 
-function setProgress(ratio) {
+function formatClock(seconds) {
+  const total = Math.max(0, Math.round(seconds));
+  const m = Math.floor(total / 60);
+  const s = String(total % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+function setProgress(ratio, extras) {
   const pct = Math.round(Math.min(1, Math.max(0, ratio)) * 100);
   progressBar.style.width = `${pct}%`;
   progressLabel.textContent = `%${pct}`;
+  if (hudPct) hudPct.textContent = `%${pct}`;
+  if (extras && hudTime) hudTime.textContent = extras;
+}
+
+function updateHud() {
+  if (!exportHud) return;
+  hudBadge.textContent = engine.backendLabel;
+  hudFps.textContent = `${lastPreviewFps} FPS`;
 }
 
 async function convertFull() {
-  if (converting || !sourceKind) return;
+  if (converting || !sourceKind || sourceKind === "image") return;
+  exportAbort = false;
   converting = true;
   convertBtn.disabled = true;
+  cancelBtn.hidden = false;
   progressWrap.hidden = false;
+  exportHud.hidden = false;
   resultWrap.hidden = true;
-  setProgress(0);
-  statusLine.textContent = "Tam video dönüştürülüyor…";
+  resolutionSelect.disabled = true;
+  setProgress(0, "0:00 / --:--");
+  updateHud();
+  statusLine.textContent = "HD Çizgi Sinema dönüştürmesi başladı…";
 
   const mime = pickMime();
   const fps = 30;
+  const raw = currentRawSize();
+  const size = AnimeSize.exportSize(raw.width, raw.height, resolutionSelect.value);
+  engine.resize(size.width, size.height, true);
+  animeCanvas.width = size.width;
+  animeCanvas.height = size.height;
+  originalCanvas.width = size.width;
+  originalCanvas.height = size.height;
+
   const streamCanvas = animeCanvas.captureStream(fps);
   let recordStream = streamCanvas;
   let duration = 6;
 
   if (sourceKind === "video") {
     sourceVideo.pause();
+    sourceVideo.loop = false;
     sourceVideo.currentTime = 0;
     sourceVideo.muted = false;
     duration = Math.max(0.4, sourceVideo.duration || lastMeta.duration || 1);
@@ -434,14 +555,15 @@ async function convertFull() {
   } else if (sourceKind === "demo") {
     demoStart = performance.now();
     duration = 6;
-  } else {
-    converting = false;
-    convertBtn.disabled = true;
-    return;
   }
 
   const chunks = [];
-  const recorder = new MediaRecorder(recordStream, mime ? { mimeType: mime } : undefined);
+  const recorderOptions = {
+    videoBitsPerSecond: bitrateFor(resolutionSelect.value, size.width, size.height),
+    audioBitsPerSecond: 160_000,
+  };
+  if (mime) recorderOptions.mimeType = mime;
+  const recorder = new MediaRecorder(recordStream, recorderOptions);
   recorder.ondataavailable = (event) => {
     if (event.data && event.data.size) chunks.push(event.data);
   };
@@ -455,28 +577,58 @@ async function convertFull() {
   const started = performance.now();
   await new Promise((resolve) => {
     const tick = () => {
+      if (exportAbort) {
+        resolve();
+        return;
+      }
       const elapsed = sourceKind === "video" ? sourceVideo.currentTime : (performance.now() - started) / 1000;
-      setProgress(elapsed / duration);
+      const remain = Math.max(0, duration - elapsed);
+      setProgress(elapsed / duration, `${formatClock(elapsed)} / kalan ${formatClock(remain)}`);
+      updateHud();
       const finished = sourceKind === "video" ? sourceVideo.ended || elapsed >= duration - 0.05 : elapsed >= duration;
       if (finished) resolve();
       else requestAnimationFrame(tick);
     };
     tick();
   });
-  recorder.stop();
+
+  if (recorder.state !== "inactive") recorder.stop();
   await done;
+  streamCanvas.getTracks().forEach((track) => track.stop());
+  if (recordStream !== streamCanvas) {
+    recordStream.getTracks().forEach((track) => {
+      if (track.kind === "video") track.stop();
+    });
+  }
   if (sourceKind === "video") sourceVideo.pause();
+
+  const cancelled = exportAbort;
+  converting = false;
+  exportAbort = false;
+  cancelBtn.hidden = true;
+  exportHud.hidden = true;
+  resolutionSelect.disabled = false;
+  convertBtn.disabled = sourceKind === "image" || !sourceKind;
+
+  if (cancelled) {
+    progressWrap.hidden = true;
+    statusLine.textContent = "Dönüştürme iptal edildi.";
+    if (sourceKind === "video") {
+      sourceVideo.muted = true;
+      sourceVideo.loop = true;
+      sourceVideo.play().catch(() => {});
+    }
+    return;
+  }
 
   const blob = new Blob(chunks, { type: recorder.mimeType || mime || "video/webm" });
   const url = URL.createObjectURL(blob);
   resultVideo.src = url;
   downloadVideo.href = url;
-  downloadVideo.download = blob.type.includes("mp4") ? "animestudyo.mp4" : "animestudyo.webm";
+  downloadVideo.download = blob.type.includes("mp4") ? "animestudyo-hd.mp4" : "animestudyo-hd.webm";
   resultWrap.hidden = false;
-  setProgress(1);
-  statusLine.textContent = "Dönüştürme tamamlandı. Videoyu önizleyip indirebilirsiniz.";
-  converting = false;
-  convertBtn.disabled = sourceKind === "image";
+  setProgress(1, `${formatClock(duration)} / kalan 0:00`);
+  statusLine.textContent = `Dönüştürme tamamlandı (${even(size.width)}×${even(size.height)}). Videoyu önizleyip indirebilirsiniz.`;
   if (sourceKind === "video") {
     sourceVideo.muted = true;
     sourceVideo.loop = true;
@@ -487,9 +639,20 @@ async function convertFull() {
 convertBtn.addEventListener("click", () => {
   convertFull().catch((error) => {
     converting = false;
+    exportAbort = false;
+    cancelBtn.hidden = true;
+    exportHud.hidden = true;
+    resolutionSelect.disabled = false;
     convertBtn.disabled = sourceKind === "image" || !sourceKind;
     statusLine.textContent = error.message || "Dönüştürme başarısız.";
   });
+});
+
+cancelBtn.addEventListener("click", () => {
+  exportAbort = true;
+  cancelBtn.hidden = true;
+  exportHud.hidden = true;
+  statusLine.textContent = "İptal isteniyor…";
 });
 
 pngBtn.addEventListener("click", () => {
@@ -543,6 +706,14 @@ function renderEmpty(target, text) {
   target.append(p);
 }
 
+function styleIdFromSaved(value) {
+  return (
+    Object.keys(ANIME_STYLES).find((key) => ANIME_STYLES[key].name === value || key === value) ||
+    ANIME_DEFAULT_STYLE ||
+    "cizgi-sinema"
+  );
+}
+
 async function refreshPresets() {
   try {
     const data = await api("/api/presets");
@@ -565,7 +736,7 @@ async function refreshPresets() {
       load.className = "btn";
       load.textContent = "Yükle";
       load.addEventListener("click", () => {
-        const styleId = Object.keys(ANIME_STYLES).find((key) => ANIME_STYLES[key].name === item.style || key === item.style) || "klasik";
+        const styleId = styleIdFromSaved(item.style);
         currentStyle = styleId;
         applySettings(item.settings || {});
         document.querySelectorAll(".style-btn").forEach((btn) => {
@@ -678,7 +849,7 @@ if ("serviceWorker" in navigator) {
 }
 
 initTheme();
-applyStyle("klasik");
+applyStyle(ANIME_DEFAULT_STYLE || "cizgi-sinema");
 setCompare(50);
 refreshHealth();
 refreshPresets();

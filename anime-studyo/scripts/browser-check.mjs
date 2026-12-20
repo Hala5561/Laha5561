@@ -23,7 +23,11 @@ async function runViewport(browser, viewport) {
   await page.goto(base, { waitUntil: "networkidle0" });
   await page.waitForSelector("h1");
   const heading = await page.$eval("h1", (el) => el.textContent);
-  if (!heading.includes("anime")) fail(`${viewport.name}: unexpected heading ${heading}`);
+  if (!/anime|sinema/i.test(heading)) fail(`${viewport.name}: unexpected heading ${heading}`);
+  const cancelVisible = await page.$eval("#cancel-btn", (el) => getComputedStyle(el).display !== "none");
+  if (cancelVisible) fail(`${viewport.name}: cancel button should start hidden`);
+  const hudVisible = await page.$eval("#export-hud", (el) => getComputedStyle(el).display !== "none");
+  if (hudVisible) fail(`${viewport.name}: export HUD should start hidden`);
 
   await page.click("#demo-btn");
   await page.waitForSelector("#preview-wrap:not([hidden])");
@@ -33,7 +37,9 @@ async function runViewport(browser, viewport) {
   });
   await new Promise((resolve) => setTimeout(resolve, 400));
 
-  const styles = ["ghibli", "cyberpunk", "manga", "shonen", "klasik"];
+  const defaultStyle = await page.$eval(".style-btn.active", (el) => el.dataset.style);
+  if (defaultStyle !== "cizgi-sinema") fail(`${viewport.name}: default style is ${defaultStyle}`);
+  const styles = ["ghibli", "shinkai", "modern", "suluboya", "cyberpunk", "cizgi-sinema"];
   for (const style of styles) {
     await page.click(`[data-style="${style}"]`);
     await new Promise((resolve) => setTimeout(resolve, 180));
@@ -45,6 +51,13 @@ async function runViewport(browser, viewport) {
   });
   const clip = await page.$eval("#anime-canvas", (el) => el.style.clipPath);
   if (!clip.includes("28")) fail(`${viewport.name}: before/after slider did not move`);
+  const engineMode = await page.evaluate(() => {
+    const canvas = document.getElementById("anime-canvas");
+    return canvas && canvas.width > 10 ? document.getElementById("engine-pill")?.textContent || "" : "";
+  });
+  if (!/GPU WebGL|CPU yedek/i.test(engineMode)) fail(`${viewport.name}: engine pill missing (${engineMode})`);
+  const resolution = await page.$eval("#resolution", (el) => el.value);
+  if (resolution !== "hd") fail(`${viewport.name}: default resolution is ${resolution}`);
 
   await page.click('[data-view="ayarlar"]');
   await page.waitForSelector("#view-ayarlar.active");
