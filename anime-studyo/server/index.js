@@ -4,8 +4,10 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const express = require("express");
+const multer = require("multer");
 const db = require("./db");
 const { zipFiles } = require("./zip");
+const convert = require("./convert");
 
 const ROOT = path.join(__dirname, "..");
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -42,6 +44,12 @@ const STYLES = new Set([
 
 const THUMBNAIL_MAX_BYTES = 150 * 1024;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+fs.mkdirSync(convert.JOB_ROOT, { recursive: true });
+const upload = multer({
+  dest: convert.JOB_ROOT,
+  limits: { fileSize: convert.MAX_UPLOAD_BYTES, files: 1 },
+});
 
 const app = express();
 app.disable("x-powered-by");
@@ -146,11 +154,13 @@ app.get("/api/health", async (_req, res) => {
   try {
     await db.init();
     const info = db.storageInfo();
+    const ffmpeg = convert.ffmpegInfo();
     res.json({
       ok: true,
       name: "AnimeStüdyo",
       storage: info.storage,
       persistent: info.persistent,
+      converter: ffmpeg.available ? "ffmpeg" : "browser",
     });
   } catch (error) {
     sendError(res, error, "Sağlık denetimi başarısız.");
@@ -246,6 +256,87 @@ app.delete("/api/conversions/:id", async (req, res) => {
   }
 });
 
+function parseSettingsField(value) {
+  if (value == null || value === "") return {};
+  if (typeof value === "object") return sanitizeSettings(value);
+  try {
+    return sanitizeSettings(JSON.parse(String(value)));
+  } catch {
+    return sanitizeSettings({});
+  }
+}
+
+app.post("/api/convert-video", rateLimit(12, 60_000), (req, res) => {
+  upload.single("video")(req, res, (uploadError) => {
+    try {
+      if (uploadError) {
+        if (uploadError.code === "LIMIT_FILE_SIZE") {
+          throw httpError(400, "Video 150 MB sınırını aşıyor.");
+        }
+        throw httpError(400, "Video yüklenemedi. MP4, WebM veya MOV deneyin.");
+      }
+      if (!req.file) {
+        throw httpError(400, "Dönüştürülecek video dosyası gerekli.");
+      }
+      const style = req.body && req.body.style ? sanitizeStyle(req.body.style) : "cizgi-sinema";
+      const job = convert.createJob({
+        file: req.file,
+        style,
+        quality: req.body && req.body.quality,
+        settings: parseSettingsField(req.body && (req.body.settings || req.body)),
+      });
+      job.onComplete = async (doneJob) => {
+        if (doneJob.status !== "done") return;
+        try {
+          await db.insertConversion({
+            id: crypto.randomUUID(),
+            filename: String(doneJob.originalName || "video.mp4").slice(0, 80),
+            style: doneJob.style,
+            duration: doneJob.durationSec,
+            width: doneJob.width,
+            height: doneJob.height,
+            settings: sanitizeSettings(doneJob.settings),
+            thumbnail: doneJob.thumbnail,
+            createdAt: new Date().toISOString(),
+          });
+        } catch (error) {
+          console.error("Dönüşüm geçmişe yazılamadı.", error);
+        }
+      };
+      convert.pumpQueue();
+      res.status(202).json({ jobId: job.id });
+    } catch (error) {
+      if (req.file && req.file.path) {
+        fs.promises.unlink(req.file.path).catch(() => {});
+      }
+      sendError(res, error, "Dönüştürme işi başlatılamadı.");
+    }
+  });
+});
+
+app.get("/api/convert-jobs/:id", (req, res) => {
+  const id = String(req.params.id || "");
+  if (!UUID_RE.test(id)) {
+    return res.status(400).json({ error: "Geçersiz iş kimliği." });
+  }
+  const job = convert.getJob(id);
+  if (!job) return res.status(404).json({ error: "Dönüştürme işi bulunamadı." });
+  res.json(convert.publicJob(job));
+});
+
+app.get("/api/convert-jobs/:id/download", (req, res) => {
+  const id = String(req.params.id || "");
+  if (!UUID_RE.test(id)) {
+    return res.status(400).json({ error: "Geçersiz iş kimliği." });
+  }
+  const job = convert.getJob(id);
+  if (!job) return res.status(404).json({ error: "Dönüştürme işi bulunamadı." });
+  if (job.status !== "done") {
+    return res.status(409).json({ error: "Video henüz hazır değil." });
+  }
+  convert.sendVideo(req, res, job, String(req.query.inline || "") === "1");
+});
+
 app.get("/api/download-desktop-converter", (_req, res) => {
   try {
     const entries = DESKTOP_FILES.map((name) => {
@@ -274,6 +365,7 @@ app.get("/{*path}", (req, res, next) => {
 
 async function start() {
   await db.init();
+  convert.startCleanup();
   const port = Number(process.env.PORT) || 3000;
   const host = "0.0.0.0";
   return new Promise((resolve) => {

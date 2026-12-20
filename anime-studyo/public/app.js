@@ -45,6 +45,7 @@ const VALUE_IDS = {
   brightness: "val-bright",
   contrast: "val-contrast",
 };
+const MAX_UPLOAD_BYTES = 150 * 1024 * 1024;
 
 const engine = new AnimeEngine(animeCanvas);
 const originalCtx = originalCanvas.getContext("2d", { alpha: false, desynchronized: true });
@@ -53,6 +54,7 @@ const demoCtx = demoCanvas.getContext("2d", { alpha: false });
 let currentStyle = ANIME_DEFAULT_STYLE || "cizgi-sinema";
 let sourceKind = null;
 let objectUrl = null;
+let currentFile = null;
 let demoRunning = false;
 let demoStart = 0;
 let rafId = 0;
@@ -63,15 +65,8 @@ let lastMeta = { filename: "", duration: 0, width: 0, height: 0 };
 let deferredPrompt = null;
 let frameTimes = [];
 let lastPreviewFps = 0;
-
-const audioGraph = {
-  ctx: null,
-  source: null,
-  video: null,
-  speaker: null,
-  exportGain: null,
-  dest: null,
-};
+let resultObjectUrl = null;
+let pollTimer = 0;
 
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
@@ -133,6 +128,7 @@ function applyStyle(styleId) {
   document.querySelectorAll(".style-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.style === styleId);
   });
+  if (!converting) renderFrame();
 }
 
 document.querySelectorAll(".style-btn").forEach((btn) => {
@@ -145,6 +141,17 @@ SETTINGS_KEYS.forEach((key) => {
     if (!converting) renderFrame();
   });
 });
+
+function selectedMode() {
+  const checked = document.querySelector('input[name="convert-mode"]:checked');
+  return checked ? checked.value : "server";
+}
+
+function qualityValue() {
+  if (resolutionSelect.value === "fullhd") return "1080p";
+  if (resolutionSelect.value === "original") return "original";
+  return "720p";
+}
 
 function setCompare(value) {
   const pct = Math.min(100, Math.max(0, Number(value)));
@@ -169,7 +176,9 @@ function currentRawSize() {
 
 function activeSize() {
   const raw = currentRawSize();
-  if (converting) return AnimeSize.exportSize(raw.width, raw.height, resolutionSelect.value);
+  if (converting && selectedMode() === "browser") {
+    return AnimeSize.exportSize(raw.width, raw.height, resolutionSelect.value);
+  }
   return AnimeSize.previewSize(raw.width, raw.height);
 }
 
@@ -291,7 +300,16 @@ function renderFrame() {
   engine.render(source, currentSettings(), currentStyle, size.width, size.height);
   lastMeta.width = rawW;
   lastMeta.height = rawH;
-  noteFrame();
+  if (previewShouldAnimate()) noteFrame();
+  else if (previewFps) previewFps.textContent = "0 FPS";
+}
+
+function previewShouldAnimate() {
+  if (!sourceKind) return false;
+  if (converting && selectedMode() === "browser") return true;
+  if (sourceKind === "demo") return demoRunning;
+  if (sourceKind === "video") return !sourceVideo.paused && !sourceVideo.ended;
+  return false;
 }
 
 function stopLoop() {
@@ -301,10 +319,17 @@ function stopLoop() {
     sourceVideo.cancelVideoFrameCallback(videoFrameId);
   }
   videoFrameId = 0;
+  frameTimes = [];
+  lastPreviewFps = 0;
+  if (previewFps && !previewShouldAnimate()) previewFps.textContent = "0 FPS";
 }
 
 function scheduleLoop() {
-  if (!sourceKind) return;
+  if (!previewShouldAnimate()) {
+    rafId = 0;
+    videoFrameId = 0;
+    return;
+  }
   if (sourceKind === "video" && typeof sourceVideo.requestVideoFrameCallback === "function") {
     videoFrameId = sourceVideo.requestVideoFrameCallback(() => {
       renderFrame();
@@ -325,7 +350,7 @@ function startLoop() {
   pngBtn.disabled = false;
   saveHistoryBtn.disabled = false;
   enginePill.textContent = engine.hardwareAccelerated
-    ? `Motor: ${engine.backendLabel} · Çizgi Sinema HD hattı`
+    ? `Motor: ${engine.backendLabel} · hafif Çizgi Sinema HD hattı`
     : "Motor: hafif CPU yedek hattı";
   renderFrame();
   scheduleLoop();
@@ -338,6 +363,7 @@ function stopMedia() {
   sourceVideo.removeAttribute("src");
   sourceVideo.load();
   engine.reset();
+  currentFile = null;
   if (objectUrl) {
     URL.revokeObjectURL(objectUrl);
     objectUrl = null;
@@ -373,8 +399,13 @@ function loadImage(file) {
 
 function loadVideo(file) {
   stopMedia();
+  currentFile = file;
   objectUrl = URL.createObjectURL(file);
   sourceVideo.src = objectUrl;
+  sourceVideo.muted = true;
+  sourceVideo.defaultMuted = true;
+  sourceVideo.playsInline = true;
+  sourceVideo.loop = true;
   sourceVideo.onloadeddata = () => {
     sourceKind = "video";
     lastMeta = {
@@ -383,10 +414,11 @@ function loadVideo(file) {
       width: sourceVideo.videoWidth,
       height: sourceVideo.videoHeight,
     };
-    sourceVideo.muted = true;
-    sourceVideo.loop = true;
-    sourceVideo.play().catch(() => {});
-    statusLine.textContent = "Video yüklendi. GPU hattı kareleri oynatmayla kilitli işliyor.";
+    sourceVideo.play().catch(() => {
+      statusLine.textContent = "Video yüklendi. Oynatmak için tarayıcı izni gerekebilir.";
+      renderFrame();
+    });
+    statusLine.textContent = "Video yüklendi. Önizleme yalnızca oynatma sırasında GPU kullanır.";
     startLoop();
   };
   sourceVideo.onerror = () => {
@@ -394,8 +426,25 @@ function loadVideo(file) {
   };
 }
 
+sourceVideo.addEventListener("play", () => {
+  if (sourceKind === "video") scheduleLoop();
+});
+sourceVideo.addEventListener("pause", () => {
+  if (sourceKind === "video" && !converting) {
+    stopLoop();
+    renderFrame();
+  }
+});
+sourceVideo.addEventListener("ended", () => {
+  if (sourceKind === "video" && !converting) stopLoop();
+});
+
 function handleFile(file) {
   if (!file) return;
+  if (file.size > MAX_UPLOAD_BYTES) {
+    statusLine.textContent = "Dosya 150 MB sınırını aşıyor.";
+    return;
+  }
   const name = file.name.toLowerCase();
   if (file.type.startsWith("image/") || /\.(jpe?g|png|webp)$/.test(name)) loadImage(file);
   else loadVideo(file);
@@ -417,15 +466,49 @@ dropzone.addEventListener("drop", (event) => {
 
 function pickMime() {
   const types = [
-    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
-    "video/mp4;codecs=avc1.4D401E,mp4a.40.2",
-    "video/mp4;codecs=avc1.42E01E",
     "video/mp4",
-    "video/webm;codecs=vp9,opus",
-    "video/webm;codecs=vp8,opus",
+    "video/webm;codecs=vp9",
+    "video/webm;codecs=vp8",
     "video/webm",
   ];
-  return types.find((type) => window.MediaRecorder && MediaRecorder.isTypeSupported(type)) || "";
+  if (!window.MediaRecorder) return "";
+  return types.find((type) => {
+    try {
+      return MediaRecorder.isTypeSupported(type);
+    } catch {
+      return false;
+    }
+  }) || "";
+}
+
+function createRecorder(stream, mime, bits) {
+  const base = {
+    videoBitsPerSecond: bits,
+    audioBitsPerSecond: 160_000,
+  };
+  const candidates = [mime, "video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", ""];
+  let lastError = null;
+  for (const type of candidates) {
+    try {
+      if (type && window.MediaRecorder && MediaRecorder.isTypeSupported && !MediaRecorder.isTypeSupported(type)) {
+        continue;
+      }
+      const options = { ...base };
+      if (type) options.mimeType = type;
+      return new MediaRecorder(stream, options);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  try {
+    return new MediaRecorder(stream);
+  } catch (error) {
+    throw new Error(
+      (lastError && lastError.message) ||
+        error.message ||
+        "Bu tarayıcı video kaydını desteklemiyor. Hızlı Sunucu HD MP4 modunu kullanın."
+    );
+  }
 }
 
 function bitrateFor(mode, width, height) {
@@ -435,52 +518,8 @@ function bitrateFor(mode, width, height) {
   return Math.max(6_000_000, Math.round(pixels * 8));
 }
 
-function ensureAudioGraph(video) {
-  const AC = window.AudioContext || window.webkitAudioContext;
-  if (!AC || !video) return null;
-  try {
-    audioGraph.ctx = audioGraph.ctx || new AC();
-    if (audioGraph.ctx.state === "suspended") audioGraph.ctx.resume().catch(() => {});
-    if (audioGraph.video !== video) {
-      audioGraph.source = null;
-      audioGraph.video = video;
-    }
-    if (!audioGraph.source) {
-      audioGraph.source = audioGraph.ctx.createMediaElementSource(video);
-      audioGraph.speaker = audioGraph.ctx.createGain();
-      audioGraph.exportGain = audioGraph.ctx.createGain();
-      audioGraph.speaker.gain.value = 0;
-      audioGraph.exportGain.gain.value = 1;
-      audioGraph.source.connect(audioGraph.speaker);
-      audioGraph.speaker.connect(audioGraph.ctx.destination);
-      audioGraph.source.connect(audioGraph.exportGain);
-    }
-    return audioGraph;
-  } catch {
-    return audioGraph.source ? audioGraph : null;
-  }
-}
-
 function attachAudio(video, canvasStream) {
   const tracks = [...canvasStream.getVideoTracks()];
-  const graph = ensureAudioGraph(video);
-  if (graph && graph.source && graph.exportGain) {
-    try {
-      if (graph.dest) {
-        try {
-          graph.exportGain.disconnect(graph.dest);
-        } catch {
-          // already disconnected
-        }
-      }
-      graph.dest = graph.ctx.createMediaStreamDestination();
-      graph.exportGain.connect(graph.dest);
-      graph.dest.stream.getAudioTracks().forEach((track) => tracks.push(track));
-      return new MediaStream(tracks);
-    } catch {
-      // güvenli yedek
-    }
-  }
   try {
     const captured = video && (video.captureStream || video.mozCaptureStream);
     if (captured) {
@@ -509,8 +548,223 @@ function setProgress(ratio, extras) {
 
 function updateHud() {
   if (!exportHud) return;
-  hudBadge.textContent = engine.backendLabel;
+  hudBadge.textContent = selectedMode() === "server" ? "Sunucu HD MP4" : engine.backendLabel;
   hudFps.textContent = `${lastPreviewFps} FPS`;
+}
+
+function withTimeout(promise, ms, message) {
+  let timer = 0;
+  const timeout = new Promise((_, reject) => {
+    timer = window.setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => window.clearTimeout(timer));
+}
+
+function showResult(url, filename, inlineUrl) {
+  if (resultObjectUrl && resultObjectUrl !== url) {
+    URL.revokeObjectURL(resultObjectUrl);
+    resultObjectUrl = null;
+  }
+  if (url.startsWith("blob:")) resultObjectUrl = url;
+  resultVideo.src = inlineUrl || url;
+  downloadVideo.href = url;
+  downloadVideo.download = filename;
+  resultWrap.hidden = false;
+}
+
+function finishConvertUi() {
+  converting = false;
+  exportAbort = false;
+  cancelBtn.hidden = true;
+  exportHud.hidden = true;
+  resolutionSelect.disabled = false;
+  convertBtn.disabled = sourceKind === "image" || !sourceKind;
+  if (pollTimer) {
+    window.clearTimeout(pollTimer);
+    pollTimer = 0;
+  }
+}
+
+function resumePreview() {
+  if (sourceKind === "video") {
+    sourceVideo.muted = true;
+    sourceVideo.loop = true;
+    sourceVideo.play().catch(() => {});
+    startLoop();
+  } else if (sourceKind === "demo") {
+    demoRunning = true;
+    startLoop();
+  }
+}
+
+async function convertOnServer() {
+  if (!currentFile) {
+    throw new Error("Sunucu dönüşümü için bir video dosyası yükleyin. Örnek sahne için Tarayıcıda Dönüştür seçeneğini kullanın.");
+  }
+  const form = new FormData();
+  form.append("video", currentFile, currentFile.name);
+  form.append("style", currentStyle);
+  form.append("quality", qualityValue());
+  form.append("settings", JSON.stringify(currentSettings()));
+  statusLine.textContent = "Video sunucuya yükleniyor…";
+  const started = await new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/convert-video");
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (event) => {
+      if (!event.lengthComputable) return;
+      setProgress(event.loaded / event.total * 0.15, "Yükleniyor");
+    };
+    xhr.onload = () => {
+      const data = xhr.response || {};
+      if (xhr.status >= 200 && xhr.status < 300 && data.jobId) resolve(data);
+      else reject(new Error(data.error || "Video yüklenemedi."));
+    };
+    xhr.onerror = () => reject(new Error("Sunucuya bağlanılamadı. Ağ bağlantınızı kontrol edin."));
+    xhr.send(form);
+  });
+
+  const jobId = started.jobId;
+  const deadline = Date.now() + 12 * 60 * 1000;
+  while (!exportAbort) {
+    if (Date.now() > deadline) {
+      throw new Error("Sunucu dönüşümü zaman aşımına uğradı. Daha kısa bir video deneyin.");
+    }
+    const job = await api(`/api/convert-jobs/${jobId}`);
+    const ratio = 0.15 + (Number(job.progress) || 0) / 100 * 0.85;
+    const label =
+      job.status === "queued"
+        ? `Sırada${job.queuePosition ? ` (${job.queuePosition})` : ""}`
+        : job.status === "processing"
+          ? "Sunucu HD MP4 işleniyor"
+          : job.status;
+    setProgress(ratio, label);
+    updateHud();
+    if (job.status === "done") {
+      const downloadUrl = job.downloadUrl || `/api/convert-jobs/${jobId}/download`;
+      showResult(downloadUrl, job.filename || "animestudyo-cizgi-sinema-hd.mp4", `${downloadUrl}?inline=1`);
+      setProgress(1, "Tamamlandı");
+      statusLine.textContent = `Dönüştürme tamamlandı. HD MP4 hazır (${job.filename || "video"}).`;
+      return;
+    }
+    if (job.status === "error") {
+      throw new Error(job.error || "Sunucu dönüştürmesi başarısız.");
+    }
+    await new Promise((resolve) => {
+      pollTimer = window.setTimeout(resolve, 400);
+    });
+  }
+}
+
+async function convertInBrowser() {
+  if (!window.MediaRecorder) {
+    throw new Error("Bu tarayıcı video kaydını desteklemiyor. Hızlı Sunucu HD MP4 modunu kullanın.");
+  }
+  const mime = pickMime();
+  const fps = 30;
+  const raw = currentRawSize();
+  const size = AnimeSize.exportSize(raw.width, raw.height, resolutionSelect.value);
+  engine.resize(size.width, size.height, true);
+  animeCanvas.width = size.width;
+  animeCanvas.height = size.height;
+  originalCanvas.width = size.width;
+  originalCanvas.height = size.height;
+
+  if (typeof animeCanvas.captureStream !== "function") {
+    throw new Error("Bu tarayıcı tuval kaydını desteklemiyor. Hızlı Sunucu HD MP4 modunu kullanın.");
+  }
+
+  const streamCanvas = animeCanvas.captureStream(fps);
+  let recordStream = streamCanvas;
+  let duration = 6;
+
+  if (sourceKind === "video") {
+    sourceVideo.pause();
+    sourceVideo.loop = false;
+    sourceVideo.muted = true;
+    sourceVideo.currentTime = 0;
+    duration = Number(sourceVideo.duration);
+    if (!Number.isFinite(duration) || duration <= 0) {
+      duration = Number(lastMeta.duration);
+    }
+    if (!Number.isFinite(duration) || duration <= 0) {
+      throw new Error("Video süresi okunamadı. Dosyayı yeniden yükleyin.");
+    }
+    recordStream = attachAudio(sourceVideo, streamCanvas);
+    await withTimeout(
+      sourceVideo.play(),
+      8000,
+      "Video oynatılamadı. Tarayıcı otomatik oynatmayı engelledi. Sayfaya dokunup yeniden deneyin."
+    );
+  } else if (sourceKind === "demo") {
+    demoStart = performance.now();
+    duration = 6;
+  }
+
+  startLoop();
+
+  const chunks = [];
+  const recorder = createRecorder(recordStream, mime, bitrateFor(resolutionSelect.value, size.width, size.height));
+  recorder.ondataavailable = (event) => {
+    if (event.data && event.data.size) chunks.push(event.data);
+  };
+
+  const done = new Promise((resolve, reject) => {
+    recorder.onstop = resolve;
+    recorder.onerror = () => reject(new Error("Tarayıcı kaydı başarısız oldu. Hızlı Sunucu HD MP4 modunu deneyin."));
+  });
+
+  try {
+    recorder.start(250);
+  } catch (error) {
+    throw new Error(error.message || "Kayıt başlatılamadı. Hızlı Sunucu HD MP4 modunu deneyin.");
+  }
+
+  const started = performance.now();
+  const maxWaitMs = Math.max(20_000, duration * 1000 + 12_000);
+  await withTimeout(
+    new Promise((resolve) => {
+      const tick = () => {
+        if (exportAbort) {
+          resolve();
+          return;
+        }
+        const elapsed = sourceKind === "video" ? sourceVideo.currentTime : (performance.now() - started) / 1000;
+        const remain = Math.max(0, duration - elapsed);
+        setProgress(elapsed / duration, `${formatClock(elapsed)} / kalan ${formatClock(remain)}`);
+        updateHud();
+        const finished = sourceKind === "video" ? sourceVideo.ended || elapsed >= duration - 0.05 : elapsed >= duration;
+        if (finished) resolve();
+        else requestAnimationFrame(tick);
+      };
+      tick();
+    }),
+    maxWaitMs,
+    "Tarayıcı dönüşümü takıldı. Hızlı Sunucu HD MP4 (Donmasız) modunu kullanın."
+  );
+
+  if (recorder.state !== "inactive") recorder.stop();
+  await withTimeout(done, 8000, "Kayıt tamamlanamadı. Hızlı Sunucu HD MP4 modunu deneyin.");
+  streamCanvas.getTracks().forEach((track) => track.stop());
+  if (recordStream !== streamCanvas) {
+    recordStream.getTracks().forEach((track) => {
+      if (track.kind === "video") track.stop();
+    });
+  }
+  if (sourceKind === "video") sourceVideo.pause();
+
+  if (exportAbort) return { cancelled: true };
+
+  if (!chunks.length) {
+    throw new Error("Tarayıcı dönüşümü boş çıktı üretti. Hızlı Sunucu HD MP4 modunu kullanın.");
+  }
+  const blob = new Blob(chunks, { type: recorder.mimeType || mime || "video/webm" });
+  const url = URL.createObjectURL(blob);
+  const filename = blob.type.includes("mp4") ? "animestudyo-hd.mp4" : "animestudyo-hd.webm";
+  showResult(url, filename);
+  setProgress(1, `${formatClock(duration)} / kalan 0:00`);
+  statusLine.textContent = `Dönüştürme tamamlandı (${even(size.width)}×${even(size.height)}). Videoyu önizleyip indirebilirsiniz.`;
+  return { cancelled: false };
 }
 
 async function convertFull() {
@@ -525,125 +779,34 @@ async function convertFull() {
   resolutionSelect.disabled = true;
   setProgress(0, "0:00 / --:--");
   updateHud();
-  statusLine.textContent = "HD Çizgi Sinema dönüştürmesi başladı…";
+  statusLine.textContent = selectedMode() === "server"
+    ? "Hızlı Sunucu HD MP4 dönüştürmesi başladı…"
+    : "Tarayıcıda HD Çizgi Sinema dönüştürmesi başladı…";
 
-  const mime = pickMime();
-  const fps = 30;
-  const raw = currentRawSize();
-  const size = AnimeSize.exportSize(raw.width, raw.height, resolutionSelect.value);
-  engine.resize(size.width, size.height, true);
-  animeCanvas.width = size.width;
-  animeCanvas.height = size.height;
-  originalCanvas.width = size.width;
-  originalCanvas.height = size.height;
-
-  const streamCanvas = animeCanvas.captureStream(fps);
-  let recordStream = streamCanvas;
-  let duration = 6;
-
-  if (sourceKind === "video") {
-    sourceVideo.pause();
-    sourceVideo.loop = false;
-    sourceVideo.currentTime = 0;
-    sourceVideo.muted = false;
-    duration = Math.max(0.4, sourceVideo.duration || lastMeta.duration || 1);
-    recordStream = attachAudio(sourceVideo, streamCanvas);
-    await sourceVideo.play().catch(() => {
-      sourceVideo.muted = true;
-      return sourceVideo.play();
-    });
-  } else if (sourceKind === "demo") {
-    demoStart = performance.now();
-    duration = 6;
-  }
-
-  const chunks = [];
-  const recorderOptions = {
-    videoBitsPerSecond: bitrateFor(resolutionSelect.value, size.width, size.height),
-    audioBitsPerSecond: 160_000,
-  };
-  if (mime) recorderOptions.mimeType = mime;
-  const recorder = new MediaRecorder(recordStream, recorderOptions);
-  recorder.ondataavailable = (event) => {
-    if (event.data && event.data.size) chunks.push(event.data);
-  };
-
-  const done = new Promise((resolve, reject) => {
-    recorder.onstop = resolve;
-    recorder.onerror = () => reject(new Error("Kayıt başarısız"));
-  });
-
-  recorder.start(200);
-  const started = performance.now();
-  await new Promise((resolve) => {
-    const tick = () => {
-      if (exportAbort) {
-        resolve();
-        return;
+  try {
+    if (selectedMode() === "server" && sourceKind === "video") {
+      await convertOnServer();
+    } else {
+      const result = await convertInBrowser();
+      if (result && result.cancelled) {
+        progressWrap.hidden = true;
+        statusLine.textContent = "Dönüştürme iptal edildi.";
       }
-      const elapsed = sourceKind === "video" ? sourceVideo.currentTime : (performance.now() - started) / 1000;
-      const remain = Math.max(0, duration - elapsed);
-      setProgress(elapsed / duration, `${formatClock(elapsed)} / kalan ${formatClock(remain)}`);
-      updateHud();
-      const finished = sourceKind === "video" ? sourceVideo.ended || elapsed >= duration - 0.05 : elapsed >= duration;
-      if (finished) resolve();
-      else requestAnimationFrame(tick);
-    };
-    tick();
-  });
-
-  if (recorder.state !== "inactive") recorder.stop();
-  await done;
-  streamCanvas.getTracks().forEach((track) => track.stop());
-  if (recordStream !== streamCanvas) {
-    recordStream.getTracks().forEach((track) => {
-      if (track.kind === "video") track.stop();
-    });
-  }
-  if (sourceKind === "video") sourceVideo.pause();
-
-  const cancelled = exportAbort;
-  converting = false;
-  exportAbort = false;
-  cancelBtn.hidden = true;
-  exportHud.hidden = true;
-  resolutionSelect.disabled = false;
-  convertBtn.disabled = sourceKind === "image" || !sourceKind;
-
-  if (cancelled) {
-    progressWrap.hidden = true;
-    statusLine.textContent = "Dönüştürme iptal edildi.";
-    if (sourceKind === "video") {
-      sourceVideo.muted = true;
-      sourceVideo.loop = true;
-      sourceVideo.play().catch(() => {});
     }
-    return;
-  }
-
-  const blob = new Blob(chunks, { type: recorder.mimeType || mime || "video/webm" });
-  const url = URL.createObjectURL(blob);
-  resultVideo.src = url;
-  downloadVideo.href = url;
-  downloadVideo.download = blob.type.includes("mp4") ? "animestudyo-hd.mp4" : "animestudyo-hd.webm";
-  resultWrap.hidden = false;
-  setProgress(1, `${formatClock(duration)} / kalan 0:00`);
-  statusLine.textContent = `Dönüştürme tamamlandı (${even(size.width)}×${even(size.height)}). Videoyu önizleyip indirebilirsiniz.`;
-  if (sourceKind === "video") {
-    sourceVideo.muted = true;
-    sourceVideo.loop = true;
-    sourceVideo.play().catch(() => {});
+    if (exportAbort && selectedMode() === "server") {
+      progressWrap.hidden = true;
+      statusLine.textContent = "Dönüştürme iptal edildi.";
+    }
+  } finally {
+    finishConvertUi();
+    resumePreview();
   }
 }
 
 convertBtn.addEventListener("click", () => {
   convertFull().catch((error) => {
-    converting = false;
-    exportAbort = false;
-    cancelBtn.hidden = true;
-    exportHud.hidden = true;
-    resolutionSelect.disabled = false;
-    convertBtn.disabled = sourceKind === "image" || !sourceKind;
+    finishConvertUi();
+    resumePreview();
     statusLine.textContent = error.message || "Dönüştürme başarısız.";
   });
 });
@@ -743,6 +906,7 @@ async function refreshPresets() {
           btn.classList.toggle("active", btn.dataset.style === styleId);
         });
         showView("donustur");
+        renderFrame();
       });
       const del = document.createElement("button");
       del.type = "button";
