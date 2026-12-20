@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#7c5cff">
+  <meta name="description" content="AnimeStüdyo — tarayıcıda çalışan, ömür boyu ücretsiz Video ve Fotoğraf → Anime dönüştürücü.">
+  <title>AnimeStüdyo</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip" href="#icerik">İçeriğe geç</a>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/favicon.svg" alt="" width="40" height="40">
+      <div>
+        <strong>AnimeStüdyo</strong>
+        <span>Video → Anime Dönüştürücü</span>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="storage-pill" class="pill">Depolama kontrol ediliyor…</span>
+      <button type="button" id="install-btn" class="btn ghost install-btn">📲 Uygulamayı Yükle</button>
+      <button type="button" id="theme-toggle" class="icon-btn" aria-label="Temayı değiştir">◐</button>
+    </div>
+  </header>
+
+  <nav class="nav" aria-label="Bölümler">
+    <button type="button" data-view="donustur" class="active">Dönüştür</button>
+    <button type="button" data-view="ayarlar">Ön ayarlar</button>
+    <button type="button" data-view="gecmis">Geçmiş</button>
+    <button type="button" data-view="masaustu">Masaüstü AI</button>
+    <button type="button" data-view="rehber">Rehber</button>
+  </nav>
+
+  <main id="icerik">
+    <p class="hero-note">
+      Ömür boyu ücretsiz. Video ve fotoğraflar cihazınızda, tarayıcı GPU motoruyla animeye dönüşür.
+      Sunucuya yükleme beklenmez.
+    </p>
+
+    <section id="view-donustur" class="view active">
+      <h1>Video ve fotoğraf → anime</h1>
+      <p class="lead">Yerel dosyanızı bırakın veya örnek sahneyle tüm stilleri hemen deneyin.</p>
+
+      <div class="studio">
+        <div class="stage-col">
+          <div id="dropzone" class="dropzone" tabindex="0">
+            <p>Videoyu veya fotoğrafı buraya bırakın</p>
+            <p class="muted">MP4, WebM, MOV, JPG, PNG, WEBP</p>
+            <input id="file-input" type="file" accept="video/mp4,video/webm,video/quicktime,image/jpeg,image/png,image/webp,.mp4,.webm,.mov,.jpg,.jpeg,.png,.webp" hidden>
+            <div class="row wrap">
+              <button type="button" id="pick-file" class="btn">Dosya seç</button>
+              <button type="button" id="demo-btn" class="btn accent">✨ Örnek Video ile Dene</button>
+            </div>
+          </div>
+
+          <div id="preview-wrap" class="preview-wrap" hidden>
+            <div class="compare" id="compare">
+              <canvas id="original-canvas" aria-label="Orijinal önizleme"></canvas>
+              <canvas id="anime-canvas" aria-label="Anime önizleme"></canvas>
+              <div id="compare-handle" class="compare-handle" aria-hidden="true"></div>
+            </div>
+            <label class="compare-label" for="compare-slider">Önce / Sonra</label>
+            <input id="compare-slider" type="range" min="0" max="100" value="50">
+            <p id="engine-pill" class="muted"></p>
+            <video id="source-video" playsinline muted loop hidden></video>
+            <canvas id="demo-canvas" hidden></canvas>
+          </div>
+        </div>
+
+        <div class="controls-col">
+          <h2>5 hazır anime stili</h2>
+          <div class="styles" id="style-grid">
+            <button type="button" class="style-btn active" data-style="klasik">Klasik Anime</button>
+            <button type="button" class="style-btn" data-style="ghibli">Ghibli Pastel</button>
+            <button type="button" class="style-btn" data-style="cyberpunk">Cyberpunk Neon</button>
+            <button type="button" class="style-btn" data-style="manga">Manga Siyah-Beyaz</button>
+            <button type="button" class="style-btn" data-style="shonen">Shonen Canlı</button>
+          </div>
+
+          <div class="sliders">
+            <label>Çizgi Gücü / Mürekkep <span id="val-line">0.92</span>
+              <input id="lineStrength" type="range" min="0" max="2" step="0.01" value="0.92">
+            </label>
+            <label>Renk Doygunluğu <span id="val-sat">1.22</span>
+              <input id="saturation" type="range" min="0" max="2.5" step="0.01" value="1.22">
+            </label>
+            <label>Yumuşatma <span id="val-smooth">0.64</span>
+              <input id="smoothing" type="range" min="0" max="1" step="0.01" value="0.64">
+            </label>
+            <label>Cel Ton Sayısı <span id="val-cel">6</span>
+              <input id="celLevels" type="range" min="2" max="12" step="1" value="6">
+            </label>
+            <label>Parlaklık <span id="val-bright">1.04</span>
+              <input id="brightness" type="range" min="0.4" max="1.8" step="0.01" value="1.04">
+            </label>
+            <label>Kontrast <span id="val-contrast">1.14</span>
+              <input id="contrast" type="range" min="0.4" max="2" step="0.01" value="1.14">
+            </label>
+          </div>
+
+          <div class="row wrap">
+            <button type="button" id="convert-btn" class="btn accent" disabled>Tam videoyu dönüştür</button>
+            <button type="button" id="png-btn" class="btn" disabled>Kareyi PNG indir</button>
+            <button type="button" id="save-history-btn" class="btn ghost" disabled>Geçmişe kaydet</button>
+          </div>
+          <div id="progress-wrap" class="progress-wrap" hidden>
+            <div class="progress"><span id="progress-bar"></span></div>
+            <p id="progress-label">%0</p>
+          </div>
+          <div id="result-wrap" class="result" hidden>
+            <video id="result-video" controls playsinline></video>
+            <a id="download-video" class="btn" download="animestudyo.webm">Anime videoyu indir</a>
+          </div>
+          <p id="status-line" class="muted" role="status"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-ayarlar" class="view">
+      <h1>Özel stil ön ayarları</h1>
+      <p class="lead">Kaydırıcılarınızı adlandırıp kalıcı olarak saklayın. Kayıtlar sunucuda tutulur.</p>
+      <form id="preset-form" class="stack">
+        <label for="preset-name">Ön ayar adı</label>
+        <input id="preset-name" maxlength="80" placeholder="Örn. Akşam Ghibli" required>
+        <button type="submit" class="btn accent">Ön ayarı kaydet</button>
+      </form>
+      <div id="preset-list" class="history"></div>
+    </section>
+
+    <section id="view-gecmis" class="view">
+      <h1>Dönüşüm geçmişi</h1>
+      <p class="lead">Dosya adı, stil, süre, çözünürlük ve küçük önizleme kalıcı olarak saklanır.</p>
+      <div id="history-list" class="history"></div>
+    </section>
+
+    <section id="view-masaustu" class="view">
+      <h1>PC yapay zeka dönüştürücüsü</h1>
+      <p class="lead">Gerçek, indirilebilir masaüstü araç. Hızlı OpenCV modu ve AnimeGANv2 ONNX yapay zeka modu içerir.</p>
+      <a class="btn accent" href="/api/download-desktop-converter">animestudyo-masaustu.zip indir</a>
+      <ol class="steps">
+        <li>ZIP’i açın.</li>
+        <li>Windows’ta <code>animestudyo_baslat.bat</code>, macOS/Linux’ta <code>animestudyo_baslat.sh</code> çalıştırın.</li>
+        <li>Hızlı Anime veya Gerçek Yapay Zeka (hayao / shinkai / paprika) seçin.</li>
+      </ol>
+      <p>Ayrıntılar için paketteki <code>BENI_OKU.txt</code> dosyasına bakın. İlk yapay zeka çalıştırmasında açık kaynak AnimeGANv2 ONNX ağırlıkları indirilir. Orijinal ses ffmpeg ile korunur.</p>
+    </section>
+
+    <section id="view-rehber" class="view">
+      <h1>Nasıl kullanılır?</h1>
+      <div class="guide">
+        <article>
+          <h2>Tarayıcı motoru</h2>
+          <ul>
+            <li>Dosya seçin veya <strong>Örnek Video ile Dene</strong> düğmesine basın.</li>
+            <li>Beş hazır stilden birini seçin, kaydırıcılarla ince ayar yapın.</li>
+            <li>Önce / Sonra kaydırıcısıyla orijinal ile anime kareyi karşılaştırın.</li>
+            <li>Tam video dönüştürme cihazınızda kare kare işlenir; ses mümkünse korunur.</li>
+          </ul>
+        </article>
+        <article>
+          <h2>Gizlilik</h2>
+          <ul>
+            <li>Video ve fotoğraf içeriği dönüştürme için sunucuya gönderilmez.</li>
+            <li>Yalnızca sizin kaydettiğiniz ön ayarlar ve geçmiş özetleri saklanır.</li>
+            <li>Küçük resimler 150 KB ile sınırlıdır.</li>
+          </ul>
+        </article>
+        <article>
+          <h2>Masaüstü yapay zeka</h2>
+          <ul>
+            <li>Hızlı mod her işlemcide çalışır: yumuşatma, renk kuantlama, mürekkep çizgileri.</li>
+            <li>Yapay zeka modu AnimeGANv2 ile hayao, shinkai veya paprika görünümü üretir.</li>
+            <li>ffmpeg yoksa araç Türkçe uyarı verir ve kurulum adımlarını gösterir.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>AnimeStüdyo · ömür boyu ücretsiz · ön ayarlar ve geçmiş kalıcı depolama açıksa PostgreSQL’de tutulur.</p>
+  </footer>
+  <script src="/anime-engine.js" defer></script>
+  <script src="/app.js" defer></script>
+</body>
+</html>

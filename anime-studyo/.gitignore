@@ -1,0 +1,16 @@
+node_modules/
+.env
+.env*
+!.env.example
+data/*.json
+data/*.db
+data/*.sqlite
+*.log
+.DS_Store
+__pycache__/
+*.pyc
+desktop-converter/models/
+desktop-converter/*.mp4
+desktop-converter/*.webm
+desktop-converter/*.mov
+desktop-converter/cikti/

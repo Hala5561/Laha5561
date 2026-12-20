@@ -1,0 +1,287 @@
+"use strict";
+
+const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
+const express = require("express");
+const db = require("./db");
+const { zipFiles } = require("./zip");
+
+const ROOT = path.join(__dirname, "..");
+const PUBLIC_DIR = path.join(ROOT, "public");
+const DESKTOP_DIR = path.join(ROOT, "desktop-converter");
+const DESKTOP_FILES = [
+  "anime_cevirici.py",
+  "requirements.txt",
+  "animestudyo_baslat.bat",
+  "animestudyo_baslat.sh",
+  "BENI_OKU.txt",
+];
+
+const STYLES = new Set([
+  "klasik",
+  "ghibli",
+  "cyberpunk",
+  "manga",
+  "shonen",
+  "Klasik Anime",
+  "Ghibli Pastel",
+  "Cyberpunk Neon",
+  "Manga Siyah-Beyaz",
+  "Shonen Canlı",
+]);
+
+const THUMBNAIL_MAX_BYTES = 150 * 1024;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const app = express();
+app.disable("x-powered-by");
+app.use(express.json({ limit: "256kb" }));
+app.use(express.urlencoded({ extended: false, limit: "32kb" }));
+
+const rateBuckets = new Map();
+
+function clientIp(req) {
+  return String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown")
+    .split(",")[0]
+    .trim();
+}
+
+function rateLimit(limit, windowMs) {
+  return (req, res, next) => {
+    const key = `${req.path}:${clientIp(req)}`;
+    const now = Date.now();
+    const bucket = rateBuckets.get(key) || [];
+    const recent = bucket.filter((ts) => now - ts < windowMs);
+    if (recent.length >= limit) {
+      return res.status(429).json({ error: "Çok fazla istek. Lütfen biraz bekleyin." });
+    }
+    recent.push(now);
+    rateBuckets.set(key, recent);
+    next();
+  };
+}
+
+function sendError(res, error, fallback = "İstek işlenemedi.") {
+  if (error && error.status) {
+    return res.status(error.status).json({ error: error.message });
+  }
+  console.error(error);
+  return res.status(500).json({ error: fallback });
+}
+
+function httpError(status, message) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+function clampNumber(value, min, max, fallback) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, num));
+}
+
+function sanitizeSettings(input) {
+  const src = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  return {
+    lineStrength: clampNumber(src.lineStrength, 0, 2, 0.85),
+    saturation: clampNumber(src.saturation, 0, 2.5, 1.2),
+    smoothing: clampNumber(src.smoothing, 0, 1, 0.62),
+    celLevels: Math.round(clampNumber(src.celLevels, 2, 12, 6)),
+    brightness: clampNumber(src.brightness, 0.4, 1.8, 1.04),
+    contrast: clampNumber(src.contrast, 0.4, 2, 1.12),
+  };
+}
+
+function sanitizeStyle(value) {
+  const style = String(value || "").trim();
+  if (!STYLES.has(style)) {
+    throw httpError(400, "Geçerli bir anime stili seçin.");
+  }
+  return style;
+}
+
+function sanitizeName(value, label) {
+  const name = String(value || "").trim();
+  if (!name || name.length > 80) {
+    throw httpError(400, `${label} 1–80 karakter olmalıdır.`);
+  }
+  return name;
+}
+
+function decodedThumbnailBytes(dataUrl) {
+  const match = String(dataUrl).match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!match) {
+    throw httpError(400, "Küçük resim JPEG, PNG veya WebP data URL olmalıdır.");
+  }
+  const b64 = match[2].replace(/\s+/g, "");
+  const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
+  return Math.floor((b64.length * 3) / 4) - padding;
+}
+
+function sanitizeThumbnail(value) {
+  if (value == null || value === "") return null;
+  const dataUrl = String(value);
+  if (dataUrl.length > 220_000) {
+    throw httpError(400, "Küçük resim 150 KB sınırını aşıyor.");
+  }
+  const bytes = decodedThumbnailBytes(dataUrl);
+  if (bytes > THUMBNAIL_MAX_BYTES) {
+    throw httpError(400, "Küçük resim 150 KB sınırını aşıyor.");
+  }
+  return dataUrl;
+}
+
+app.get("/api/health", async (_req, res) => {
+  try {
+    await db.init();
+    const info = db.storageInfo();
+    res.json({
+      ok: true,
+      name: "AnimeStüdyo",
+      storage: info.storage,
+      persistent: info.persistent,
+    });
+  } catch (error) {
+    sendError(res, error, "Sağlık denetimi başarısız.");
+  }
+});
+
+app.get("/api/presets", async (_req, res) => {
+  try {
+    const items = await db.listPresets();
+    res.json({ items });
+  } catch (error) {
+    sendError(res, error, "Ön ayarlar okunamadı.");
+  }
+});
+
+app.post("/api/presets", rateLimit(40, 60_000), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const saved = await db.insertPreset({
+      id: crypto.randomUUID(),
+      name: sanitizeName(body.name, "Ön ayar adı"),
+      style: sanitizeStyle(body.style),
+      settings: sanitizeSettings(body.settings),
+      createdAt: new Date().toISOString(),
+    });
+    res.status(201).json(saved);
+  } catch (error) {
+    sendError(res, error, "Ön ayar kaydedilemedi.");
+  }
+});
+
+app.delete("/api/presets/:id", async (req, res) => {
+  try {
+    const id = String(req.params.id || "");
+    if (!UUID_RE.test(id)) {
+      return res.status(400).json({ error: "Geçersiz kayıt kimliği." });
+    }
+    const deleted = await db.deletePreset(id);
+    if (!deleted) return res.status(404).json({ error: "Ön ayar bulunamadı." });
+    res.json({ ok: true });
+  } catch (error) {
+    sendError(res, error, "Ön ayar silinemedi.");
+  }
+});
+
+app.get("/api/conversions", async (_req, res) => {
+  try {
+    const items = await db.listConversions();
+    res.json({ items });
+  } catch (error) {
+    sendError(res, error, "Dönüşüm geçmişi okunamadı.");
+  }
+});
+
+app.post("/api/conversions", rateLimit(40, 60_000), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const filename = sanitizeName(body.filename, "Dosya adı");
+    const duration = body.duration == null || body.duration === "" ? null : clampNumber(body.duration, 0, 86_400, null);
+    const width = body.width == null || body.width === "" ? null : Math.round(clampNumber(body.width, 1, 7680, 0));
+    const height = body.height == null || body.height === "" ? null : Math.round(clampNumber(body.height, 1, 4320, 0));
+    if (body.width != null && body.width !== "" && (!width || width < 1)) {
+      throw httpError(400, "Geçerli bir çözünürlük girin.");
+    }
+    const saved = await db.insertConversion({
+      id: crypto.randomUUID(),
+      filename,
+      style: sanitizeStyle(body.style),
+      duration,
+      width: width || null,
+      height: height || null,
+      settings: sanitizeSettings(body.settings),
+      thumbnail: sanitizeThumbnail(body.thumbnail),
+      createdAt: new Date().toISOString(),
+    });
+    res.status(201).json(saved);
+  } catch (error) {
+    sendError(res, error, "Dönüşüm kaydı yazılamadı.");
+  }
+});
+
+app.delete("/api/conversions/:id", async (req, res) => {
+  try {
+    const id = String(req.params.id || "");
+    if (!UUID_RE.test(id)) {
+      return res.status(400).json({ error: "Geçersiz kayıt kimliği." });
+    }
+    const deleted = await db.deleteConversion(id);
+    if (!deleted) return res.status(404).json({ error: "Dönüşüm kaydı bulunamadı." });
+    res.json({ ok: true });
+  } catch (error) {
+    sendError(res, error, "Dönüşüm kaydı silinemedi.");
+  }
+});
+
+app.get("/api/download-desktop-converter", (_req, res) => {
+  try {
+    const entries = DESKTOP_FILES.map((name) => {
+      const filePath = path.join(DESKTOP_DIR, name);
+      if (!filePath.startsWith(DESKTOP_DIR)) {
+        throw new Error("invalid path");
+      }
+      return { name, data: fs.readFileSync(filePath) };
+    });
+    const zip = zipFiles(entries);
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", 'attachment; filename="animestudyo-masaustu.zip"');
+    res.setHeader("Content-Length", String(zip.length));
+    res.send(zip);
+  } catch (error) {
+    sendError(res, error, "Masaüstü dönüştürücü paketi oluşturulamadı.");
+  }
+});
+
+app.use(express.static(PUBLIC_DIR, { extensions: ["html"] }));
+
+app.get("/{*path}", (req, res, next) => {
+  if (req.path.startsWith("/api/")) return next();
+  res.sendFile(path.join(PUBLIC_DIR, "index.html"));
+});
+
+async function start() {
+  await db.init();
+  const port = Number(process.env.PORT) || 3000;
+  const host = "0.0.0.0";
+  return new Promise((resolve) => {
+    const server = app.listen(port, host, () => {
+      const address = server.address();
+      const actualPort = typeof address === "object" && address ? address.port : port;
+      console.log(`AnimeStüdyo http://${host}:${actualPort}`);
+      resolve(server);
+    });
+  });
+}
+
+if (require.main === module) {
+  start().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
+
+module.exports = { app, start };
