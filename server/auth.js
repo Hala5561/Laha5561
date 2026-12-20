@@ -3,7 +3,7 @@ const path = require("path");
 const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
-const { DATA_DIR } = require("./db");
+const { DATA_DIR, usesPostgres, getMeta, setMeta } = require("./db");
 
 const SECRET_PATH = path.join(DATA_DIR, ".jwt-secret");
 const COOKIE_NAME = "sohbet_token";
@@ -12,6 +12,13 @@ const TOKEN_TTL = "30d";
 function loadSecret() {
   if (process.env.JWT_SECRET && process.env.JWT_SECRET.trim()) {
     return process.env.JWT_SECRET.trim();
+  }
+  if (usesPostgres) {
+    const stored = getMeta("jwt_secret");
+    if (stored) return stored;
+    const secret = crypto.randomBytes(48).toString("hex");
+    setMeta("jwt_secret", secret);
+    return secret;
   }
   try {
     const existing = fs.readFileSync(SECRET_PATH, "utf8").trim();

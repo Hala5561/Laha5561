@@ -1,18 +1,16 @@
 const webpush = require("web-push");
 const { v4: uuid } = require("uuid");
-const { db, now } = require("./db");
+const { db, now, getSetting, setSetting, getMeta, setMeta } = require("./db");
 
 const DEFAULT_SUBJECT = "mailto:sohbet@localhost";
 
-function getSetting(key) {
-  return db.prepare("SELECT value FROM app_settings WHERE key = ?").get(key)?.value || null;
-}
-
-function setSetting(key, value) {
-  db.prepare(
-    `INSERT INTO app_settings (key, value) VALUES (?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
-  ).run(key, value);
+function persistVapid(publicKey, privateKey, subject) {
+  setSetting("vapid_public_key", publicKey);
+  setSetting("vapid_private_key", privateKey);
+  setSetting("vapid_subject", subject);
+  setMeta("vapid_public_key", publicKey);
+  setMeta("vapid_private_key", privateKey);
+  setMeta("vapid_subject", subject);
 }
 
 function loadVapid() {
@@ -28,23 +26,23 @@ function loadVapid() {
     };
   }
 
-  const storedPublic = getSetting("vapid_public_key");
-  const storedPrivate = getSetting("vapid_private_key");
-  const storedSubject = getSetting("vapid_subject");
+  const storedPublic = getSetting("vapid_public_key") || getMeta("vapid_public_key");
+  const storedPrivate = getSetting("vapid_private_key") || getMeta("vapid_private_key");
+  const storedSubject = getSetting("vapid_subject") || getMeta("vapid_subject");
   if (storedPublic && storedPrivate) {
+    const subject = envSubject || storedSubject || DEFAULT_SUBJECT;
+    persistVapid(storedPublic, storedPrivate, subject);
     return {
       publicKey: storedPublic,
       privateKey: storedPrivate,
-      subject: envSubject || storedSubject || DEFAULT_SUBJECT,
+      subject,
       source: "db",
     };
   }
 
   const generated = webpush.generateVAPIDKeys();
   const subject = envSubject || DEFAULT_SUBJECT;
-  setSetting("vapid_public_key", generated.publicKey);
-  setSetting("vapid_private_key", generated.privateKey);
-  setSetting("vapid_subject", subject);
+  persistVapid(generated.publicKey, generated.privateKey, subject);
   return {
     publicKey: generated.publicKey,
     privateKey: generated.privateKey,
