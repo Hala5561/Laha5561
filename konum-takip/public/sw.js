@@ -1,4 +1,4 @@
-const CACHE = "konum-takip-v2";
+const CACHE = "konum-takip-v4";
 const ASSETS = [
   "/",
   "/index.html",

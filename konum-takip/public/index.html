@@ -44,6 +44,21 @@
       paylaşım her zaman görünür bir onay ve durdurma düğmesiyle yapılır.
     </p>
 
+    <section id="lookup-panel" class="lookup-panel hidden" aria-label="Plaka veya telefon ile takip">
+      <form id="lookup-form" class="lookup-form">
+        <label for="lookup-query">Plaka veya Telefon Numarası ile Takip Et</label>
+        <div class="lookup-row">
+          <input id="lookup-query" name="q" maxlength="32" placeholder="34 ABC 123 veya 0532 123 45 67" autocomplete="off">
+          <button type="submit" class="btn">Takip Et</button>
+        </div>
+      </form>
+      <p class="privacy-note">
+        Takip yalnızca kayıtlı plakalar ve konum paylaşımını onaylamış telefonlar için çalışır.
+        Rastgele bir plaka veya numaradan gizli konum sorgulanamaz.
+      </p>
+      <div id="lookup-result" class="lookup-result hidden"></div>
+    </section>
+
     <section id="view-giris" class="view active">
       <div class="auth-wrap">
         <form id="auth-form" class="auth-card stack">
@@ -74,6 +89,8 @@
       <div class="layout">
         <div id="map" role="application" aria-label="Konum haritası"></div>
         <aside class="panel card">
+          <h2>Canlı durum</h2>
+          <div id="live-status-card" class="live-status muted">Bir cihaz seçin veya plaka / telefon ile arayın.</div>
           <h2>Rota özeti</h2>
           <p id="route-summary" class="muted">Henüz rota yok.</p>
           <div id="map-device-list" class="cards"></div>
@@ -82,35 +99,15 @@
     </section>
 
     <section id="view-cihazlar" class="view">
-      <h1>Cihaz yönetimi</h1>
-      <form id="device-form" class="card stack">
-        <h2>Yeni araç veya telefon</h2>
-        <div class="row">
-          <div>
-            <label for="device-name">Ad</label>
-            <input id="device-name" maxlength="60" required placeholder="Aile arabası">
-          </div>
-          <div>
-            <label for="device-type">Tür</label>
-            <select id="device-type">
-              <option value="vehicle">Araç</option>
-              <option value="phone">Telefon</option>
-            </select>
-          </div>
-        </div>
-        <div class="row">
-          <div>
-            <label for="device-plate">Plaka (isteğe bağlı)</label>
-            <input id="device-plate" maxlength="16" placeholder="34 ABC 123">
-          </div>
-          <div>
-            <label for="device-speed">Hız limiti km/s (isteğe bağlı)</label>
-            <input id="device-speed" type="number" min="5" max="240" placeholder="90">
-          </div>
-        </div>
-        <p id="device-error" class="error" role="alert"></p>
-        <button type="submit" class="btn">Cihaz ekle</button>
-      </form>
+      <div class="row" style="align-items:center;margin-bottom:10px">
+        <h1 style="margin:0">Cihaz yönetimi</h1>
+        <button type="button" class="btn" id="add-device-btn">Yeni araç veya telefon</button>
+      </div>
+      <p class="privacy-note">
+        Araç takibi kendi GPS cihazınız, Traccar veya OwnTracks ile kayıtlı plakalar içindir.
+        Telefon takibi, kişinin `/paylas` bağlantısında açık rıza vermesiyle başlar.
+      </p>
+      <p id="device-error" class="error" role="alert"></p>
       <div id="device-list" class="cards" style="margin-top:12px"></div>
     </section>
 
@@ -187,6 +184,50 @@
       </article>
     </section>
   </main>
+
+  <div id="device-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="device-modal-title">
+    <form id="device-form" class="modal-card stack">
+      <h2 id="device-modal-title">Yeni araç veya telefon</h2>
+      <div class="row">
+        <div>
+          <label for="device-name">Ad / model</label>
+          <input id="device-name" maxlength="60" required placeholder="Aile arabası">
+        </div>
+        <div>
+          <label for="device-type">Tür</label>
+          <select id="device-type">
+            <option value="vehicle">Araç</option>
+            <option value="phone">Telefon</option>
+          </select>
+        </div>
+      </div>
+      <div id="vehicle-fields">
+        <label for="device-plate">Araç Plakası</label>
+        <input id="device-plate" maxlength="16" placeholder="34 ABC 123" autocapitalize="characters">
+        <p class="privacy-note">
+          Plakayı kaydettikten sonra bu araca ait GPS takip cihazını, Traccar Client veya OwnTracks’i
+          cihaz kartındaki webhook adresiyle bağlayın. Konum, yalnızca sizin kayıtlı aracınızdan gelir.
+        </p>
+      </div>
+      <div id="phone-fields" class="hidden">
+        <label for="device-phone">Cep Telefonu Numarası</label>
+        <input id="device-phone" maxlength="20" placeholder="0532 123 45 67" inputmode="tel">
+        <p class="privacy-note">
+          Numara kaydedildikten sonra kişiye rıza daveti gönderilir. Konum, kişi bağlantıyı açıp
+          paylaşımı başlatınca görünür; ekranda “Konum paylaşımı aktif” bandı yer alır.
+        </p>
+      </div>
+      <div>
+        <label for="device-speed">Hız limiti km/s (isteğe bağlı)</label>
+        <input id="device-speed" type="number" min="5" max="240" placeholder="90">
+      </div>
+      <p id="device-modal-error" class="error" role="alert"></p>
+      <div class="row">
+        <button type="submit" class="btn" id="device-submit">Cihaz ekle</button>
+        <button type="button" class="btn secondary" id="device-cancel">Vazgeç</button>
+      </div>
+    </form>
+  </div>
 
   <script src="/vendor/leaflet/leaflet.js"></script>
   <script src="/app.js"></script>

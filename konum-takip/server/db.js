@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { Pool } = require("pg");
+const { hydrateDeviceIdentifiers, deviceMatchesQuery, searchKeys } = require("./normalize");
 
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "..", "data");
 const JSON_PATH = path.join(DATA_DIR, "store.json");
@@ -195,8 +196,25 @@ async function initPostgres(connectionString) {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  await pool.query(`ALTER TABLE devices ADD COLUMN IF NOT EXISTS plate_number TEXT`);
+  await pool.query(`ALTER TABLE devices ADD COLUMN IF NOT EXISTS phone_number TEXT`);
+  await pool.query(`ALTER TABLE devices ADD COLUMN IF NOT EXISTS plate_normalized TEXT`);
+  await pool.query(`ALTER TABLE devices ADD COLUMN IF NOT EXISTS phone_normalized TEXT`);
+  await pool.query(
+    `UPDATE devices
+     SET plate_number = plate
+     WHERE (plate_number IS NULL OR plate_number = '')
+       AND plate IS NOT NULL
+       AND plate <> ''`
+  );
   await pool.query(`CREATE INDEX IF NOT EXISTS devices_user_id_idx ON devices (user_id)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS devices_share_token_idx ON devices (share_token)`);
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS devices_user_plate_norm_idx ON devices (user_id, plate_normalized)`
+  );
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS devices_user_phone_norm_idx ON devices (user_id, phone_normalized)`
+  );
   await pool.query(
     `CREATE INDEX IF NOT EXISTS locations_device_recorded_idx ON locations (device_id, recorded_at DESC)`
   );
@@ -214,9 +232,11 @@ async function init() {
     } else {
       ensureDataDir();
       memory = readLocal();
+      memory.devices = memory.devices.map((row) => hydrateDeviceIdentifiers({ ...row }));
       writeLocal(memory);
       mode = "local";
     }
+    await backfillDeviceIdentifiers();
   })();
   return ready;
 }
@@ -301,7 +321,87 @@ async function findUserById(id) {
 }
 
 function cloneDevice(row) {
-  return row ? { ...row } : null;
+  return row ? hydrateDeviceIdentifiers({ ...row }) : null;
+}
+
+function identifierConflict(kind) {
+  const error = new Error(
+    kind === "plate"
+      ? "Bu plaka zaten kayıtlı bir araçta kullanılıyor."
+      : "Bu telefon numarası zaten kayıtlı bir cihazda kullanılıyor."
+  );
+  error.code = kind === "plate" ? "PLATE_TAKEN" : "PHONE_TAKEN";
+  return error;
+}
+
+async function backfillDeviceIdentifiers() {
+  if (mode === "postgres") {
+    const result = await pool.query("SELECT * FROM devices");
+    for (const row of result.rows) {
+      const next = hydrateDeviceIdentifiers({ ...row });
+      if (
+        next.plate_number !== row.plate_number ||
+        next.plate !== row.plate ||
+        next.plate_normalized !== row.plate_normalized ||
+        next.phone_number !== row.phone_number ||
+        next.phone_normalized !== row.phone_normalized
+      ) {
+        await pool.query(
+          `UPDATE devices
+           SET plate = $1, plate_number = $2, plate_normalized = $3,
+               phone_number = $4, phone_normalized = $5
+           WHERE id = $6`,
+          [
+            next.plate,
+            next.plate_number,
+            next.plate_normalized,
+            next.phone_number,
+            next.phone_normalized,
+            next.id,
+          ]
+        );
+      }
+    }
+    return;
+  }
+  await enqueueWrite((store) => {
+    store.devices = store.devices.map((row) => hydrateDeviceIdentifiers({ ...row }));
+  });
+}
+
+async function findDeviceByNormalizedPlate(userId, compact) {
+  if (!compact) return null;
+  if (mode === "postgres") {
+    const result = await pool.query(
+      "SELECT * FROM devices WHERE user_id = $1 AND plate_normalized = $2 LIMIT 1",
+      [userId, compact]
+    );
+    return cloneDevice(result.rows[0]);
+  }
+  return cloneDevice(
+    memory.devices.find((row) => row.user_id === userId && row.plate_normalized === compact)
+  );
+}
+
+async function findDeviceByNormalizedPhone(userId, national) {
+  if (!national) return null;
+  if (mode === "postgres") {
+    const result = await pool.query(
+      "SELECT * FROM devices WHERE user_id = $1 AND phone_normalized = $2 LIMIT 1",
+      [userId, national]
+    );
+    return cloneDevice(result.rows[0]);
+  }
+  return cloneDevice(
+    memory.devices.find((row) => row.user_id === userId && row.phone_normalized === national)
+  );
+}
+
+async function lookupDevices(userId, query) {
+  const keys = searchKeys(query);
+  if (!keys.raw) return [];
+  const devices = await listDevices(userId);
+  return devices.filter((device) => deviceMatchesQuery(device, keys));
 }
 
 async function listDevices(userId) {
@@ -310,7 +410,7 @@ async function listDevices(userId) {
       "SELECT * FROM devices WHERE user_id = $1 ORDER BY created_at DESC",
       [userId]
     );
-    return result.rows;
+    return result.rows.map(cloneDevice);
   }
   return memory.devices
     .filter((row) => row.user_id === userId)
@@ -321,7 +421,7 @@ async function listDevices(userId) {
 async function getDevice(userId, id) {
   if (mode === "postgres") {
     const result = await pool.query("SELECT * FROM devices WHERE id = $1 AND user_id = $2", [id, userId]);
-    return result.rows[0] || null;
+    return cloneDevice(result.rows[0]);
   }
   const row = memory.devices.find((item) => item.id === id && item.user_id === userId);
   return cloneDevice(row);
@@ -330,18 +430,35 @@ async function getDevice(userId, id) {
 async function findDeviceByToken(token) {
   if (mode === "postgres") {
     const result = await pool.query("SELECT * FROM devices WHERE share_token = $1", [token]);
-    return result.rows[0] || null;
+    return cloneDevice(result.rows[0]);
   }
   return cloneDevice(memory.devices.find((row) => row.share_token === token));
 }
 
 async function createDevice(userId, input) {
+  const identifiers = hydrateDeviceIdentifiers({
+    plate: input.plate_number || input.plate || null,
+    plate_number: input.plate_number || input.plate || null,
+    phone_number: input.phone_number || null,
+  });
+  if (identifiers.plate_normalized) {
+    const existing = await findDeviceByNormalizedPlate(userId, identifiers.plate_normalized);
+    if (existing) throw identifierConflict("plate");
+  }
+  if (identifiers.phone_normalized) {
+    const existing = await findDeviceByNormalizedPhone(userId, identifiers.phone_normalized);
+    if (existing) throw identifierConflict("phone");
+  }
   const device = {
     id: newId(),
     user_id: userId,
     name: input.name,
     type: input.type,
-    plate: input.plate || null,
+    plate: identifiers.plate,
+    plate_number: identifiers.plate_number,
+    plate_normalized: identifiers.plate_normalized,
+    phone_number: identifiers.phone_number,
+    phone_normalized: identifiers.phone_normalized,
     speed_limit: input.speed_limit == null ? null : Number(input.speed_limit),
     share_token: newShareToken(),
     last_lat: null,
@@ -356,20 +473,25 @@ async function createDevice(userId, input) {
   if (mode === "postgres") {
     await pool.query(
       `INSERT INTO devices (
-        id, user_id, name, type, plate, speed_limit, share_token, created_at
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        id, user_id, name, type, plate, plate_number, plate_normalized,
+        phone_number, phone_normalized, speed_limit, share_token, created_at
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
       [
         device.id,
         device.user_id,
         device.name,
         device.type,
         device.plate,
+        device.plate_number,
+        device.plate_normalized,
+        device.phone_number,
+        device.phone_normalized,
         device.speed_limit,
         device.share_token,
         device.created_at,
       ]
     );
-    return device;
+    return cloneDevice(device);
   }
   return enqueueWrite((store) => {
     store.devices.push(device);
@@ -380,20 +502,56 @@ async function createDevice(userId, input) {
 async function updateDevice(userId, id, patch) {
   const current = await getDevice(userId, id);
   if (!current) return null;
+  const plateProvided = patch.plate_number !== undefined || patch.plate !== undefined;
+  const nextPlate = plateProvided
+    ? patch.plate_number !== undefined
+      ? patch.plate_number
+      : patch.plate
+    : current.plate_number || current.plate;
+  const nextPhone = patch.phone_number !== undefined ? patch.phone_number : current.phone_number;
+  const identifiers = hydrateDeviceIdentifiers({
+    plate: nextPlate,
+    plate_number: nextPlate,
+    phone_number: nextPhone,
+  });
+  if (identifiers.plate_normalized) {
+    const existing = await findDeviceByNormalizedPlate(userId, identifiers.plate_normalized);
+    if (existing && existing.id !== id) throw identifierConflict("plate");
+  }
+  if (identifiers.phone_normalized) {
+    const existing = await findDeviceByNormalizedPhone(userId, identifiers.phone_normalized);
+    if (existing && existing.id !== id) throw identifierConflict("phone");
+  }
   const next = {
     ...current,
     name: patch.name != null ? patch.name : current.name,
     type: patch.type != null ? patch.type : current.type,
-    plate: patch.plate !== undefined ? patch.plate : current.plate,
+    plate: identifiers.plate,
+    plate_number: identifiers.plate_number,
+    plate_normalized: identifiers.plate_normalized,
+    phone_number: identifiers.phone_number,
+    phone_normalized: identifiers.phone_normalized,
     speed_limit: patch.speed_limit !== undefined ? patch.speed_limit : current.speed_limit,
   };
   if (mode === "postgres") {
     const result = await pool.query(
-      `UPDATE devices SET name = $1, type = $2, plate = $3, speed_limit = $4
-       WHERE id = $5 AND user_id = $6 RETURNING *`,
-      [next.name, next.type, next.plate, next.speed_limit, id, userId]
+      `UPDATE devices SET name = $1, type = $2, plate = $3, plate_number = $4,
+         plate_normalized = $5, phone_number = $6, phone_normalized = $7, speed_limit = $8
+       WHERE id = $9 AND user_id = $10 RETURNING *`,
+      [
+        next.name,
+        next.type,
+        next.plate,
+        next.plate_number,
+        next.plate_normalized,
+        next.phone_number,
+        next.phone_normalized,
+        next.speed_limit,
+        id,
+        userId,
+      ]
     );
-    return result.rows[0] || null;
+    return cloneDevice(result.rows[0]);
   }
   return enqueueWrite((store) => {
     const row = store.devices.find((item) => item.id === id && item.user_id === userId);
@@ -401,6 +559,10 @@ async function updateDevice(userId, id, patch) {
     row.name = next.name;
     row.type = next.type;
     row.plate = next.plate;
+    row.plate_number = next.plate_number;
+    row.plate_normalized = next.plate_normalized;
+    row.phone_number = next.phone_number;
+    row.phone_normalized = next.phone_normalized;
     row.speed_limit = next.speed_limit;
     return cloneDevice(row);
   });
@@ -434,7 +596,7 @@ async function rotateShareToken(userId, id) {
       "UPDATE devices SET share_token = $1 WHERE id = $2 AND user_id = $3 RETURNING *",
       [token, id, userId]
     );
-    return result.rows[0] || null;
+    return cloneDevice(result.rows[0]);
   }
   return enqueueWrite((store) => {
     const row = store.devices.find((item) => item.id === id && item.user_id === userId);
@@ -785,6 +947,9 @@ module.exports = {
   listDevices,
   getDevice,
   findDeviceByToken,
+  findDeviceByNormalizedPlate,
+  findDeviceByNormalizedPhone,
+  lookupDevices,
   createDevice,
   updateDevice,
   deleteDevice,

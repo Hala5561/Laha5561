@@ -7,6 +7,13 @@ const db = require("./db");
 const auth = require("./auth");
 const geo = require("./geo");
 const { parseIngest, validCoord, toNumber } = require("./ingest");
+const {
+  parsePlate,
+  parsePhone,
+  compactPlate,
+  looksLikePlate,
+  devicePlateCompact,
+} = require("./normalize");
 
 const ROOT = path.join(__dirname, "..");
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -42,7 +49,7 @@ function rateLimit(limit, windowMs) {
 }
 
 function sendError(res, error, fallback = "İstek işlenemedi.") {
-  if (error.code === "USERNAME_TAKEN") {
+  if (error.code === "USERNAME_TAKEN" || error.code === "PLATE_TAKEN" || error.code === "PHONE_TAKEN") {
     return res.status(409).json({ error: error.message });
   }
   console.error(error);
@@ -57,7 +64,9 @@ function publicDevice(device) {
     id: device.id,
     name: device.name,
     type: device.type,
-    plate: device.plate,
+    plate: device.plate_number || device.plate || null,
+    plate_number: device.plate_number || device.plate || null,
+    phone_number: device.phone_number || null,
     speed_limit: device.speed_limit,
     share_token: device.share_token,
     last_lat: lat,
@@ -73,6 +82,7 @@ function publicDevice(device) {
     maps_url:
       lat != null && lng != null ? `https://www.google.com/maps?q=${lat},${lng}` : null,
     share_path: `/paylas/${device.share_token}`,
+    share_url: `/paylas/${device.share_token}`,
   };
 }
 
@@ -80,7 +90,8 @@ function publicShareDevice(device) {
   return {
     name: device.name,
     type: device.type,
-    plate: device.plate,
+    plate: device.plate_number || device.plate || null,
+    plate_number: device.plate_number || device.plate || null,
   };
 }
 
@@ -134,12 +145,16 @@ function parseDeviceInput(body, { partial = false } = {}) {
     }
     input.type = type;
   }
-  if (body.plate !== undefined) {
-    const plate = String(body.plate || "").trim().toUpperCase();
-    if (plate && (plate.length < 4 || plate.length > 16)) {
-      return { error: "Plaka 4-16 karakter olmalıdır." };
-    }
-    input.plate = plate || null;
+  if (body.plate_number !== undefined || body.plate !== undefined) {
+    const parsedPlate = parsePlate(body.plate_number !== undefined ? body.plate_number : body.plate);
+    if (parsedPlate.error) return { error: parsedPlate.error };
+    input.plate_number = parsedPlate.formatted;
+    input.plate = parsedPlate.formatted;
+  }
+  if (body.phone_number !== undefined) {
+    const parsedPhone = parsePhone(body.phone_number);
+    if (parsedPhone.error) return { error: parsedPhone.error };
+    input.phone_number = parsedPhone.formatted;
   }
   if (body.speed_limit !== undefined) {
     if (body.speed_limit === null || body.speed_limit === "") {
@@ -326,6 +341,23 @@ app.get("/api/devices", requireUser, async (req, res) => {
   }
 });
 
+app.get("/api/devices/lookup", requireUser, async (req, res) => {
+  try {
+    const query = String(req.query.q || "").trim();
+    if (!query) {
+      return res.status(400).json({ error: "Arama için plaka, telefon numarası veya cihaz adı girin." });
+    }
+    const devices = await db.lookupDevices(req.user.id, query);
+    res.json({
+      query,
+      found: devices.length > 0,
+      devices: devices.map(publicDevice),
+    });
+  } catch (error) {
+    sendError(res, error, "Cihaz araması yapılamadı.");
+  }
+});
+
 app.post("/api/devices", requireUser, async (req, res) => {
   try {
     const parsed = parseDeviceInput(req.body || {});
@@ -347,7 +379,7 @@ app.get("/api/devices/:id", requireUser, async (req, res) => {
   }
 });
 
-app.patch("/api/devices/:id", requireUser, async (req, res) => {
+async function updateDeviceHandler(req, res) {
   try {
     const parsed = parseDeviceInput(req.body || {}, { partial: true });
     if (parsed.error) return res.status(400).json({ error: parsed.error });
@@ -357,7 +389,10 @@ app.patch("/api/devices/:id", requireUser, async (req, res) => {
   } catch (error) {
     sendError(res, error, "Cihaz güncellenemedi.");
   }
-});
+}
+
+app.patch("/api/devices/:id", requireUser, updateDeviceHandler);
+app.put("/api/devices/:id", requireUser, updateDeviceHandler);
 
 app.delete("/api/devices/:id", requireUser, async (req, res) => {
   try {
@@ -523,10 +558,47 @@ app.get("/api/share/:token", async (req, res) => {
   }
 });
 
+function ingestToken(req) {
+  return String(
+    req.params.token ||
+      req.query.token ||
+      req.body?.token ||
+      req.headers["x-share-token"] ||
+      ""
+  ).trim();
+}
+
+function ingestPlateHint(req) {
+  return String(
+    req.query.plate ||
+      req.query.plate_number ||
+      req.body?.plate ||
+      req.body?.plate_number ||
+      req.query.id ||
+      ""
+  ).trim();
+}
+
+async function resolveIngestDevice(req) {
+  const token = ingestToken(req);
+  if (!token) return { error: "Paylaşım anahtarı gerekli.", status: 401 };
+  const device = await db.findDeviceByToken(token);
+  if (!device) return { error: "Paylaşım anahtarı geçersiz.", status: 404 };
+  const plateHint = ingestPlateHint(req);
+  if (plateHint && looksLikePlate(plateHint)) {
+    const expected = devicePlateCompact(device);
+    if (!expected || compactPlate(plateHint) !== expected) {
+      return { error: "Plaka bu paylaşım anahtarıyla eşleşmiyor.", status: 403 };
+    }
+  }
+  return { device };
+}
+
 async function handleIngest(req, res) {
   try {
-    const device = await db.findDeviceByToken(req.params.token);
-    if (!device) return res.status(404).json({ error: "Paylaşım anahtarı geçersiz." });
+    const resolved = await resolveIngestDevice(req);
+    if (resolved.error) return res.status(resolved.status).json({ error: resolved.error });
+    const device = resolved.device;
     const parsed = parseIngest(req);
     if (parsed.ignored) {
       return parsed.owntracks ? res.json([]) : res.json({ ok: true, ignored: true });
@@ -542,6 +614,8 @@ async function handleIngest(req, res) {
   }
 }
 
+app.get("/api/ingest", rateLimit(120, 60_000), handleIngest);
+app.post("/api/ingest", rateLimit(120, 60_000), handleIngest);
 app.get("/api/ingest/:token", rateLimit(120, 60_000), handleIngest);
 app.post("/api/ingest/:token", rateLimit(120, 60_000), handleIngest);
 
