@@ -1,0 +1,18 @@
+{
+  "name": "KonumTakip",
+  "short_name": "KonumTakip",
+  "description": "Kendi araçlarınız ve rıza veren aile telefonları için ömür boyu ücretsiz konum takibi.",
+  "lang": "tr",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#eef4fb",
+  "theme_color": "#0f4c81",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
