@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""AnimeStüdyo masaüstü dönüştürücü: hızlı OpenCV modu ve AnimeGANv2 ONNX."""
+"""AnimeStüdyo masaüstü dönüştürücü: Çizgi Sinema HD, hızlı OpenCV ve AnimeGANv2 ONNX."""
 
 from __future__ import annotations
 
@@ -25,6 +25,11 @@ MODEL_URLS = {
 
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 VIDEO_EXT = {".mp4", ".webm", ".mov", ".mkv", ".avi"}
+GPU_PROVIDERS = (
+    "CUDAExecutionProvider",
+    "DmlExecutionProvider",
+    "CoreMLExecutionProvider",
+)
 
 
 def say(message: str) -> None:
@@ -112,20 +117,48 @@ def to_32s(value: int) -> int:
     return 256 if value < 256 else value - (value % 32)
 
 
+def pick_providers() -> tuple[list[str], str]:
+    import onnxruntime as ort
+
+    available = list(ort.get_available_providers())
+    chosen = [name for name in GPU_PROVIDERS if name in available]
+    providers = chosen + ["CPUExecutionProvider"]
+    if chosen:
+        label = chosen[0]
+    else:
+        label = "CPUExecutionProvider"
+    say(f"ONNX sağlayıcıları: {', '.join(available) or 'yok'}")
+    say(f"Seçilen yürütücü: {label}")
+    return providers, label
+
+
 class AnimeGanSession:
     def __init__(self, model_path: Path) -> None:
         import numpy as np
         import onnxruntime as ort
 
-        providers = ["CPUExecutionProvider"]
-        available = ort.get_available_providers()
-        if "CUDAExecutionProvider" in available:
-            providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-        self.session = ort.InferenceSession(str(model_path), providers=providers)
+        providers, label = pick_providers()
+        options = ort.SessionOptions()
+        threads = max(1, os.cpu_count() or 2)
+        options.intra_op_num_threads = threads
+        options.inter_op_num_threads = max(1, threads // 2)
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        try:
+            self.session = ort.InferenceSession(str(model_path), sess_options=options, providers=providers)
+        except Exception as exc:  # noqa: BLE001
+            say(f"Uyarı: {label} başlatılamadı ({exc}). CPU yedek kullanılacak.")
+            self.session = ort.InferenceSession(
+                str(model_path),
+                sess_options=options,
+                providers=["CPUExecutionProvider"],
+            )
+            label = "CPUExecutionProvider"
+        self.provider = label
         self.input = self.session.get_inputs()[0]
         self.np = np
         shape = self.input.shape
         self.nchw = len(shape) == 4 and shape[1] == 3
+        say(f"AnimeGANv2 hazır · {self.provider} · iş parçacığı {threads}")
 
     def process(self, frame):
         import cv2
@@ -144,7 +177,7 @@ class AnimeGanSession:
             image = np.transpose(image, (1, 2, 0))
         image = (image.squeeze() + 1.0) / 2.0 * 255.0
         image = np.clip(image, 0, 255).astype(np.uint8)
-        image = cv2.resize(image, (w, h))
+        image = cv2.resize(image, (w, h), interpolation=cv2.INTER_CUBIC)
         return cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
 
 
@@ -171,26 +204,99 @@ def fast_anime(frame, line=1.0, levels=6):
     return cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
 
 
-def resize_frame(frame, width: int | None):
+def unsharp(frame, amount=0.45):
     import cv2
 
-    if not width:
-        return frame
+    blur = cv2.GaussianBlur(frame, (0, 0), 1.15)
+    return cv2.addWeighted(frame, 1.0 + amount, blur, -amount, 0)
+
+
+def cizgi_sinema(frame, line=0.82, levels=7):
+    import cv2
+    import numpy as np
+
+    smooth = cv2.bilateralFilter(frame, d=9, sigmaColor=68, sigmaSpace=68)
+    smooth = cv2.bilateralFilter(smooth, d=7, sigmaColor=52, sigmaSpace=52)
+    lab = cv2.cvtColor(smooth, cv2.COLOR_BGR2LAB).astype(np.float32)
+    luma = lab[:, :, 0] / 255.0
+    stepped = np.round(luma * levels) / levels
+    frac = np.clip((luma * levels) - np.floor(luma * levels), 0.0, 1.0)
+    soft = (np.floor(luma * levels) + (frac * frac * (3.0 - 2.0 * frac))) / levels
+    lab[:, :, 0] = np.clip((0.55 * soft + 0.45 * stepped) * 255.0, 0, 255)
+    cel = cv2.cvtColor(lab.astype(np.uint8), cv2.COLOR_LAB2BGR)
+
+    gray = cv2.cvtColor(smooth, cv2.COLOR_BGR2GRAY)
+    blur_small = cv2.GaussianBlur(gray, (0, 0), 0.9)
+    blur_large = cv2.GaussianBlur(gray, (0, 0), 2.3)
+    dog = cv2.absdiff(blur_small, blur_large)
+    sobelx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    sobely = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    sobel = cv2.convertScaleAbs(cv2.magnitude(sobelx, sobely))
+    edges = cv2.addWeighted(dog, 1.35 * line, sobel, 0.55 * line, 0)
+    _, ink = cv2.threshold(edges, 18, 255, cv2.THRESH_BINARY)
+    ink = cv2.GaussianBlur(ink, (0, 0), 0.7)
+    ink_f = (ink.astype(np.float32) / 255.0)[:, :, None]
+    ink_color = np.array([18, 16, 20], dtype=np.float32)
+    painted = cel.astype(np.float32) * (1.0 - ink_f) + ink_color * ink_f
+
+    hsv = cv2.cvtColor(np.clip(painted, 0, 255).astype(np.uint8), cv2.COLOR_BGR2HSV).astype(np.float32)
+    hsv[:, :, 1] = np.clip(hsv[:, :, 1] * 1.22, 0, 255)
+    hsv[:, :, 2] = np.clip(hsv[:, :, 2] * 1.05, 0, 255)
+    graded = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+    warm = graded.astype(np.float32)
+    warm[:, :, 2] = np.clip(warm[:, :, 2] * 1.04 + 3.0, 0, 255)
+    warm[:, :, 0] = np.clip(warm[:, :, 0] * 0.98, 0, 255)
+    return unsharp(np.clip(warm, 0, 255).astype(np.uint8), 0.42)
+
+
+def even(value: int) -> int:
+    value = max(2, int(value))
+    return value if value % 2 == 0 else value + 1
+
+
+def fit_box(frame, max_w: int, max_h: int):
+    import cv2
+
     h, w = frame.shape[:2]
-    if w == width:
+    scale = min(max_w / float(max(w, 1)), max_h / float(max(h, 1)))
+    width = even(round(w * scale))
+    height = even(round(h * scale))
+    if width == w and height == h:
         return frame
-    height = max(2, int(round(h * (width / float(w)))))
-    if height % 2:
-        height += 1
-    if width % 2:
-        width += 1
-    return cv2.resize(frame, (width, height), interpolation=cv2.INTER_AREA)
+    interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
+    return cv2.resize(frame, (width, height), interpolation=interp)
+
+
+def resize_frame(frame, width: int | None, kalite: str | None = None):
+    import cv2
+
+    if width:
+        h, w = frame.shape[:2]
+        if w == width and h % 2 == 0 and w % 2 == 0:
+            return frame
+        height = even(round(h * (width / float(max(w, 1)))))
+        width = even(width)
+        interp = cv2.INTER_AREA if width < w else cv2.INTER_CUBIC
+        return cv2.resize(frame, (width, height), interpolation=interp)
+    if kalite == "hd":
+        return fit_box(frame, 1280, 720)
+    if kalite == "fullhd":
+        return fit_box(frame, 1920, 1080)
+    h, w = frame.shape[:2]
+    if w % 2 or h % 2:
+        return cv2.resize(frame, (even(w), even(h)))
+    return frame
 
 
 def default_output(src: Path, mode: str, style: str) -> Path:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     suffix = ".png" if src.suffix.lower() in IMAGE_EXT else ".mp4"
-    tag = style if mode == "ai" else "hizli"
+    if mode == "ai":
+        tag = style
+    elif mode == "cizgi-sinema":
+        tag = "cizgi-sinema"
+    else:
+        tag = "hizli"
     return OUTPUT_DIR / f"{src.stem}-{tag}{suffix}"
 
 
@@ -215,8 +321,14 @@ def mux_audio(silent_video: Path, source: Path, dest: Path) -> None:
         "libx264",
         "-pix_fmt",
         "yuv420p",
+        "-crf",
+        "18",
+        "-preset",
+        "medium",
         "-c:a",
         "aac",
+        "-b:a",
+        "192k",
         "-shortest",
         str(dest),
     ]
@@ -232,6 +344,8 @@ def mux_audio(silent_video: Path, source: Path, dest: Path) -> None:
             "libx264",
             "-pix_fmt",
             "yuv420p",
+            "-crf",
+            "18",
             str(dest),
         ]
         retry = subprocess.run(fallback, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -239,21 +353,37 @@ def mux_audio(silent_video: Path, source: Path, dest: Path) -> None:
             shutil.copyfile(silent_video, dest)
 
 
-def process_image(src: Path, dest: Path, mode: str, style: str, width: int | None, session) -> None:
+def stylize(frame, mode: str, session):
+    if mode == "ai":
+        return session.process(frame)
+    if mode == "cizgi-sinema":
+        return cizgi_sinema(frame)
+    return fast_anime(frame)
+
+
+def process_image(src: Path, dest: Path, mode: str, width: int | None, kalite: str | None, session) -> None:
     import cv2
 
     frame = cv2.imread(str(src))
     if frame is None:
         fail(f"Görüntü açılamadı: {src}")
-    frame = resize_frame(frame, width)
-    out = session.process(frame) if mode == "ai" else fast_anime(frame)
+    frame = resize_frame(frame, width, kalite)
+    out = stylize(frame, mode, session)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if not cv2.imwrite(str(dest), out):
         fail(f"Çıktı yazılamadı: {dest}")
     say(f"Kaydedildi: {dest}")
 
 
-def process_video(src: Path, dest: Path, mode: str, style: str, fps: float | None, width: int | None, session) -> None:
+def process_video(
+    src: Path,
+    dest: Path,
+    mode: str,
+    fps: float | None,
+    width: int | None,
+    kalite: str | None,
+    session,
+) -> None:
     import cv2
     from tqdm import tqdm
 
@@ -266,7 +396,7 @@ def process_video(src: Path, dest: Path, mode: str, style: str, fps: float | Non
     ok, frame = cap.read()
     if not ok:
         fail("Videodan kare okunamadı.")
-    frame = resize_frame(frame, width)
+    frame = resize_frame(frame, width, kalite)
     h, w = frame.shape[:2]
     tmp_dir = Path(tempfile.mkdtemp(prefix="animestudyo-"))
     silent = tmp_dir / "sessiz.mp4"
@@ -278,10 +408,10 @@ def process_video(src: Path, dest: Path, mode: str, style: str, fps: float | Non
     bar = tqdm(total=total if total > 0 else None, desc="Dönüştürülüyor", unit="kare")
     try:
         while ok:
-            frame = resize_frame(frame, width)
+            frame = resize_frame(frame, width, kalite)
             if frame.shape[1] != w or frame.shape[0] != h:
                 frame = cv2.resize(frame, (w, h))
-            out = session.process(frame) if mode == "ai" else fast_anime(frame)
+            out = stylize(frame, mode, session)
             writer.write(out)
             processed += 1
             bar.update(1)
@@ -297,6 +427,21 @@ def process_video(src: Path, dest: Path, mode: str, style: str, fps: float | Non
     say(f"{processed} kare işlendi. Kaydedildi: {dest}")
 
 
+def resolve_mode(args: argparse.Namespace) -> str:
+    raw = (args.mod or args.mode or "cizgi-sinema").strip().lower()
+    aliases = {
+        "fast": "fast",
+        "hizli": "fast",
+        "ai": "ai",
+        "cizgi-sinema": "cizgi-sinema",
+        "cizgisinema": "cizgi-sinema",
+        "hd": "cizgi-sinema",
+    }
+    if raw not in aliases:
+        fail("Mod fast, cizgi-sinema veya ai olmalıdır.")
+    return aliases[raw]
+
+
 def convert(args: argparse.Namespace) -> None:
     src = Path(args.input).expanduser().resolve()
     if not src.exists():
@@ -304,7 +449,7 @@ def convert(args: argparse.Namespace) -> None:
     ext = src.suffix.lower()
     if ext not in IMAGE_EXT | VIDEO_EXT:
         fail("Desteklenen türler: mp4, webm, mov, mkv, avi, jpg, png, webp.")
-    mode = args.mode
+    mode = resolve_mode(args)
     style = args.style
     if mode == "ai" and style not in MODEL_URLS:
         fail("Yapay zeka stili hayao, shinkai veya paprika olmalıdır.")
@@ -313,41 +458,59 @@ def convert(args: argparse.Namespace) -> None:
     if mode == "ai":
         session = AnimeGanSession(download_model(style))
     dest = Path(args.output).expanduser().resolve() if args.output else default_output(src, mode, style)
+    kalite = args.kalite
     say(f"Kaynak : {src}")
-    say(f"Mod    : {'Gerçek Yapay Zeka (AnimeGANv2)' if mode == 'ai' else 'Hızlı Anime'}")
     if mode == "ai":
+        say("Mod    : Gerçek Yapay Zeka (AnimeGANv2)")
         say(f"Stil   : {style}")
+    elif mode == "cizgi-sinema":
+        say("Mod    : Çizgi Sinema HD (bilateral + cel + DoG mürekkep)")
+    else:
+        say("Mod    : Hızlı Anime")
+    if kalite:
+        say(f"Kalite : {kalite}")
     if ext in IMAGE_EXT:
-        process_image(src, dest, mode, style, args.width, session)
+        process_image(src, dest, mode, args.width, kalite, session)
     else:
         if not which_ffmpeg():
             say("Uyarı: ffmpeg bulunamadı. Orijinal ses kopyalanamayabilir.")
             say("Kurulum: Windows ffmpeg.org · macOS brew install ffmpeg · Linux sudo apt install ffmpeg")
-        process_video(src, dest, mode, style, args.fps, args.width, session)
+        process_video(src, dest, mode, args.fps, args.width, kalite, session)
 
 
 def interactive() -> argparse.Namespace:
     say("====================================")
     say(" AnimeStüdyo Masaüstü Dönüştürücü")
     say("====================================")
-    say("1) Hızlı Anime Modu")
-    say("2) Gerçek Yapay Zeka Modu (AnimeGANv2)")
-    choice = input("Seçiminiz [1/2]: ").strip() or "1"
-    mode = "ai" if choice == "2" else "fast"
+    say("1) Çizgi Sinema HD")
+    say("2) Hızlı Anime Modu")
+    say("3) Gerçek Yapay Zeka Modu (AnimeGANv2)")
+    choice = input("Seçiminiz [1/2/3]: ").strip() or "1"
+    if choice == "3":
+        mode = "ai"
+    elif choice == "2":
+        mode = "fast"
+    else:
+        mode = "cizgi-sinema"
     style = "hayao"
     if mode == "ai":
         say("Stil seçin: hayao / shinkai / paprika")
-        style = (input("Stil [hayao]: ").strip().lower() or "hayao")
+        style = input("Stil [hayao]: ").strip().lower() or "hayao"
+    say("Kalite: hd (720p) / fullhd (1080p) / orijinal")
+    kalite_raw = (input("Kalite [hd]: ").strip().lower() or "hd")
+    kalite = kalite_raw if kalite_raw in ("hd", "fullhd") else None
     path = input("Video veya fotoğraf yolu: ").strip().strip('"')
     fps_raw = input("FPS (boş = kaynak): ").strip()
-    width_raw = input("Genişlik (boş = kaynak): ").strip()
+    width_raw = input("Genişlik (boş = kaliteye göre): ").strip()
     return argparse.Namespace(
         input=path,
         output=None,
         mode=mode,
+        mod=mode,
         style=style,
         fps=float(fps_raw) if fps_raw else None,
         width=int(width_raw) if width_raw else None,
+        kalite=kalite,
         install=True,
     )
 
@@ -356,8 +519,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="AnimeStüdyo masaüstü anime dönüştürücü")
     parser.add_argument("--input", help="Kaynak video veya fotoğraf")
     parser.add_argument("--output", help="Çıktı dosyası")
-    parser.add_argument("--mode", choices=["fast", "ai"], default="fast")
+    parser.add_argument("--mode", choices=["fast", "ai", "cizgi-sinema"], default="cizgi-sinema")
+    parser.add_argument("--mod", choices=["fast", "hizli", "ai", "cizgi-sinema"], default=None)
     parser.add_argument("--style", choices=["hayao", "shinkai", "paprika"], default="hayao")
+    parser.add_argument("--kalite", choices=["hd", "fullhd"], default=None, help="hd=720p, fullhd=1080p")
     parser.add_argument("--fps", type=float, default=None)
     parser.add_argument("--width", type=int, default=None)
     parser.add_argument("--install", action="store_true", help="Eksik paketleri kur")

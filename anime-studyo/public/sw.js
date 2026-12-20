@@ -1,4 +1,4 @@
-const CACHE = "anime-studyo-v1";
+const CACHE = "anime-studyo-v2";
 const ASSETS = [
   "/",
   "/index.html",

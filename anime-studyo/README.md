@@ -1,8 +1,8 @@
 # AnimeStüdyo
 
-Türkçe, ömür boyu ücretsiz **Video → Anime Dönüştürücü**. Tarayıcıdaki WebGL2 motoru videoyu ve fotoğrafı cihazda işler. Ön ayarlar ve dönüşüm geçmişi `DATABASE_URL` varsa PostgreSQL’de kalıcı tutulur.
+Türkçe, ömür boyu ücretsiz **Video → HD Çizgi Sinema Dönüştürücü**. Tarayıcıdaki WebGL2/WebGL GPU motoru videoyu ve fotoğrafı cihazda işler. Varsayılan stil **Çizgi Sinema HD**’dir. Ön ayarlar ve dönüşüm geçmişi `DATABASE_URL` varsa PostgreSQL’de kalıcı tutulur.
 
-Ayrıca indirilebilir **PC AI (AnimeGANv2) Masaüstü Dönüştürücü** paketi vardır.
+Ayrıca indirilebilir **PC AI (AnimeGANv2) Masaüstü Dönüştürücü** paketi vardır. Masaüstü araç `--mod cizgi-sinema` ve `--kalite hd|fullhd` seçeneklerini destekler; ONNX için CUDA / DirectML / CoreML / CPU otomatik seçilir.
 
 ## Çalıştırma
 

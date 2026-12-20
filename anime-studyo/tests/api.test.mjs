@@ -100,7 +100,7 @@ test("AnimeStüdyo API", async (t) => {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       name: "Akşam Ghibli",
-      style: "ghibli",
+      style: "cizgi-sinema",
       settings: {
         lineStrength: 0.5,
         saturation: 0.9,
@@ -114,7 +114,7 @@ test("AnimeStüdyo API", async (t) => {
   assert.equal(createdPreset.status, 201);
   const preset = await createdPreset.json();
   assert.equal(preset.name, "Akşam Ghibli");
-  assert.equal(preset.style, "ghibli");
+  assert.equal(preset.style, "cizgi-sinema");
   assert.equal(preset.settings.celLevels, 8);
 
   const listedPresets = await fetch(`${base}/api/presets`).then((res) => res.json());
@@ -128,7 +128,7 @@ test("AnimeStüdyo API", async (t) => {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       filename: "ornek-sahne.webm",
-      style: "Klasik Anime",
+      style: "Çizgi Sinema HD",
       duration: 6,
       width: 960,
       height: 540,
@@ -190,7 +190,13 @@ test("AnimeStüdyo API", async (t) => {
     assert.ok(names.includes(required), `ZIP must contain ${required}`);
   }
   const py = files.find((file) => file.name === "anime_cevirici.py");
-  assert.match(py.content.toString("utf8"), /AnimeGANv2/);
+  const pyText = py.content.toString("utf8");
+  assert.match(pyText, /AnimeGANv2/);
+  assert.match(pyText, /cizgi-sinema/);
+  assert.match(pyText, /CUDAExecutionProvider/);
+  assert.match(pyText, /DmlExecutionProvider/);
+  assert.match(pyText, /CoreMLExecutionProvider/);
+  assert.match(pyText, /--kalite/);
 
   if (child.exitCode && child.exitCode !== 0) {
     throw new Error(child.stderrText() || "server exited");
