@@ -21,7 +21,7 @@ Tarayıcıda [http://127.0.0.1:3000](http://127.0.0.1:3000) adresini açın.
 ## Konum gönderme
 
 1. **Tarayıcı paylaşımı:** `/paylas/:token` — rıza metni, `watchPosition`, pil ve Wake Lock.
-2. **Webhook:** `GET/POST /api/ingest/:token` — standart JSON, OwnTracks HTTP JSON, Traccar Client / OsmAnd sorgu parametreleri.
+2. **Webhook:** `GET/POST /api/ingest/:token` — standart JSON, OwnTracks HTTP JSON, Traccar Client / OsmAnd sorgu parametreleri. İsteğe bağlı `plate` / `id` parametresi, aynı paylaşım anahtarına kayıtlı plaka ile eşleşmelidir. Yalnızca plaka ile konum yazılamaz.
 
 OsmAnd / Traccar hızı knot kabul edilir ve km/s'ye çevrilir.
 
@@ -32,13 +32,15 @@ OsmAnd / Traccar hızı knot kabul edilir ve km/s'ye çevrilir.
 | GET | `/api/health` | Sağlık ve depolama |
 | POST | `/api/auth/register` `/login` `/logout` | Hesap |
 | GET | `/api/auth/me` | Oturum |
-| CRUD | `/api/devices` | Araç ve telefon |
+| CRUD | `/api/devices` | Araç ve telefon (`plate_number`, `phone_number`) |
+| GET | `/api/devices/lookup?q=` | Kayıtlı plaka, telefon veya ada göre arama |
 | POST | `/api/devices/:id/rotate-token` | Paylaşım anahtarını yenile |
 | GET | `/api/devices/:id/history?hours=24` | Rota geçmişi |
 | POST | `/api/devices/:id/test-location` | Test konumu |
 | CRUD | `/api/geofences` | Güvenli bölgeler |
 | GET | `/api/alerts` | Uyarılar |
 | GET/POST | `/api/ingest/:token` | Konum alımı |
+| GET/POST | `/api/ingest?token=&plate=` | Anahtar + kayıtlı plaka ile konum alımı |
 
 ## Test
 

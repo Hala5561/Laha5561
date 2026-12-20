@@ -98,12 +98,19 @@ test("KonumTakip API", async (t) => {
   const created = await json(base, "/api/devices", {
     method: "POST",
     cookie,
-    body: { name: "Aile Arabası", type: "vehicle", plate: "34 KT 001", speed_limit: 50 },
+    body: {
+      name: "Aile Arabası",
+      type: "vehicle",
+      plate_number: "34 abc 123",
+      speed_limit: 50,
+    },
   });
   assert.equal(created.response.status, 201);
   const device = created.data.device;
   assert.ok(device.share_token);
   assert.equal(device.status, "never");
+  assert.equal(device.plate_number, "34 ABC 123");
+  assert.equal(device.plate, "34 ABC 123");
 
   const listed = await json(base, "/api/devices", { cookie });
   assert.equal(listed.data.devices.length, 1);
@@ -118,9 +125,42 @@ test("KonumTakip API", async (t) => {
   const phone = await json(base, "/api/devices", {
     method: "POST",
     cookie,
-    body: { name: "Ayşe Telefon", type: "phone" },
+    body: { name: "Ayşe Telefon", type: "phone", phone_number: "+90 532 123 45 67" },
   });
   assert.equal(phone.response.status, 201);
+  assert.equal(phone.data.device.phone_number, "0532 123 45 67");
+
+  const lookupPlate = await json(base, "/api/devices/lookup?q=34ABC123", { cookie });
+  assert.equal(lookupPlate.response.status, 200);
+  assert.equal(lookupPlate.data.found, true);
+  assert.equal(lookupPlate.data.devices[0].id, device.id);
+
+  const lookupPlateSpaced = await json(base, "/api/devices/lookup?q=34%20abc%20123", { cookie });
+  assert.equal(lookupPlateSpaced.data.devices[0].plate_number, "34 ABC 123");
+
+  const lookupPhone = await json(base, "/api/devices/lookup?q=0532%20123%2045%2067", { cookie });
+  assert.equal(lookupPhone.data.found, true);
+  assert.equal(lookupPhone.data.devices[0].id, phone.data.device.id);
+  assert.equal(lookupPhone.data.devices[0].share_url, `/paylas/${phone.data.device.share_token}`);
+
+  const lookupPhoneCompact = await json(base, "/api/devices/lookup?q=5321234567", { cookie });
+  assert.equal(lookupPhoneCompact.data.devices[0].id, phone.data.device.id);
+
+  const lookupMiss = await json(base, "/api/devices/lookup?q=06%20ZZ%20999", { cookie });
+  assert.equal(lookupMiss.data.found, false);
+
+  const lookupUnauth = await json(base, "/api/devices/lookup?q=34ABC123");
+  assert.equal(lookupUnauth.response.status, 401);
+
+  const plateIngestDenied = await fetch(
+    `${base}/api/ingest?plate=34ABC123&lat=41.01&lon=28.98`
+  );
+  assert.equal(plateIngestDenied.status, 401);
+
+  const plateIngest = await fetch(
+    `${base}/api/ingest/${device.share_token}?plate=34ABC123&lat=41.012&lon=28.982&speed=8`
+  );
+  assert.equal(plateIngest.status, 200);
 
   const fence = await json(base, "/api/geofences", {
     method: "POST",
@@ -227,6 +267,8 @@ test("KonumTakip API", async (t) => {
   const otherCookie = cookieFrom(other.response);
   const stolen = await json(base, `/api/devices/${device.id}`, { cookie: otherCookie });
   assert.equal(stolen.response.status, 404);
+  const stolenLookup = await json(base, "/api/devices/lookup?q=34ABC123", { cookie: otherCookie });
+  assert.equal(stolenLookup.data.found, false);
 
   const testLoc = await json(base, `/api/devices/${phone.data.device.id}/test-location`, {
     method: "POST",
