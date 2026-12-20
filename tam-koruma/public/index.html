@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f6e6b">
+  <meta name="description" content="Tam Koruma — Türkçe web güvenlik tarayıcısı. Dosya, bağlantı ve şifre sızıntısı kontrolü.">
+  <title>Tam Koruma</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip" href="#icerik">İçeriğe geç</a>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/favicon.svg" alt="" width="36" height="36">
+      <div>
+        <strong>Tam Koruma</strong>
+        <span>Web Güvenlik Tarayıcısı</span>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="storage-pill" class="pill">Depolama kontrol ediliyor…</span>
+      <button type="button" id="theme-toggle" class="icon-btn" aria-label="Temayı değiştir">◐</button>
+    </div>
+  </header>
+
+  <nav class="nav" aria-label="Bölümler">
+    <button type="button" data-view="ozet" class="active">Özet</button>
+    <button type="button" data-view="dosya">Dosya</button>
+    <button type="button" data-view="link">Bağlantı</button>
+    <button type="button" data-view="sifre">Şifre</button>
+    <button type="button" data-view="gecmis">Geçmiş</button>
+    <button type="button" data-view="masaustu">Masaüstü</button>
+    <button type="button" data-view="rehber">Rehber</button>
+  </nav>
+
+  <main id="icerik">
+    <p class="honest-note">
+      Tam Koruma, tarayıcıda hızlı kontrol ve masaüstünde klasör taraması sunar.
+      Windows Defender, macOS XProtect veya mobil cihaz koruması gibi
+      <strong>işletim sistemi çekirdeği düzeyinde gerçek zamanlı antivirüsün yerini tutmaz</strong>;
+      onu tamamlar. Ömür boyu ücretsizdir.
+    </p>
+
+    <section id="view-ozet" class="view active">
+      <h1>Güvenlik özeti</h1>
+      <p class="lead">Dosya özeti, oltalama bağlantısı ve şifre sızıntısını tek yerden kontrol edin.</p>
+      <div class="stats" id="stats">
+        <article><span>Toplam tarama</span><strong id="stat-total">0</strong></article>
+        <article><span>Tehdit / şüpheli</span><strong id="stat-threats">0</strong></article>
+        <article><span>Temiz</span><strong id="stat-clean">0</strong></article>
+        <article><span>Güvenlik puanı</span><strong id="stat-score">100</strong></article>
+      </div>
+      <div class="cards">
+        <button type="button" class="card-link" data-view="dosya">📁 Dosya tara</button>
+        <button type="button" class="card-link" data-view="link">🔗 Bağlantı tara</button>
+        <button type="button" class="card-link" data-view="sifre">🔑 Şifre kontrol</button>
+        <button type="button" class="card-link" data-view="masaustu">💻 Masaüstü araç</button>
+      </div>
+    </section>
+
+    <section id="view-dosya" class="view">
+      <h1>Dosya güvenlik tarayıcısı</h1>
+      <p class="lead">Dosya tarayıcıda kalır. Yalnızca SHA-256 özeti, ad, boyut, tür, ilk 64 bayt ve kısa bir örnek gönderilir.</p>
+      <div id="dropzone" class="dropzone" tabindex="0">
+        <p>Dosyayı buraya bırakın veya seçin</p>
+        <input id="file-input" type="file" hidden>
+        <button type="button" id="pick-file" class="btn">Dosya seç</button>
+      </div>
+      <form id="hash-form" class="stack">
+        <label for="hash-input">veya SHA-256 özetini yapıştırın</label>
+        <input id="hash-input" name="hash" maxlength="64" spellcheck="false" placeholder="64 karakterlik SHA-256">
+        <button type="submit" class="btn">Özeti tara</button>
+      </form>
+      <div id="file-result" class="result" hidden></div>
+    </section>
+
+    <section id="view-link" class="view">
+      <h1>Bağlantı ve oltalama tarayıcısı</h1>
+      <p class="lead">Tıklamadan önce adresi yapıştırın. Özel ve yerel IP hedefleri sunucu tarafında engellenir.</p>
+      <form id="url-form" class="stack">
+        <label for="url-input">URL</label>
+        <input id="url-input" name="url" type="url" inputmode="url" placeholder="https://ornek.site/giris" required>
+        <button type="submit" class="btn">Bağlantıyı tara</button>
+      </form>
+      <div id="url-result" class="result" hidden></div>
+    </section>
+
+    <section id="view-sifre" class="view">
+      <h1>Şifre sızıntı ve güç kontrolü</h1>
+      <p class="lead">SHA-1 özeti tarayıcıda hesaplanır. Have I Been Pwned’e yalnızca ilk 5 karakter gider. Şifrenin kendisi asla gönderilmez.</p>
+      <form id="password-form" class="stack">
+        <label for="password-input">Şifre</label>
+        <input id="password-input" type="password" autocomplete="off" required>
+        <button type="submit" class="btn">Kontrol et</button>
+      </form>
+      <div id="password-result" class="result" hidden></div>
+      <div class="panel">
+        <h2>Güçlü şifre üretici</h2>
+        <label class="inline"><input id="pw-turkish" type="checkbox"> Türkçe karakter ekle (çğıöşü)</label>
+        <label for="pw-length">Uzunluk: <span id="pw-length-label">20</span></label>
+        <input id="pw-length" type="range" min="12" max="48" value="20">
+        <div class="row">
+          <button type="button" id="pw-generate" class="btn">Üret</button>
+          <button type="button" id="pw-copy" class="btn ghost">Kopyala</button>
+        </div>
+        <output id="pw-output" class="mono"></output>
+      </div>
+    </section>
+
+    <section id="view-gecmis" class="view">
+      <h1>Tarama geçmişi</h1>
+      <div class="row wrap">
+        <label>Filtre
+          <select id="history-filter">
+            <option value="">Tümü</option>
+            <option value="file">Dosya</option>
+            <option value="url">Bağlantı</option>
+            <option value="password_check">Şifre</option>
+            <option value="desktop">Masaüstü</option>
+          </select>
+        </label>
+        <button type="button" id="export-history" class="btn ghost">JSON rapor indir</button>
+      </div>
+      <div id="history-list" class="history"></div>
+    </section>
+
+    <section id="view-masaustu" class="view">
+      <h1>Masaüstü dosya tarayıcısı</h1>
+      <p class="lead">Gerçek, indirilebilir Python aracı. Windows, macOS ve Linux’ta ek paket olmadan çalışır.</p>
+      <a class="btn" href="/api/download-desktop-scanner">tam-koruma-masaustu.zip indir</a>
+      <ol class="steps">
+        <li>ZIP’i açın.</li>
+        <li>Windows’ta <code>tam_koruma_baslat.bat</code>, macOS/Linux’ta <code>tam_koruma_baslat.sh</code> çalıştırın.</li>
+        <li>Klasör seçin; isteğe bağlı karantina ve rapor alın.</li>
+      </ol>
+      <p>Ayrıntılar için paketteki <code>BENI_OKU.txt</code> dosyasına bakın.</p>
+    </section>
+
+    <section id="view-rehber" class="view">
+      <h1>Cihaz koruma rehberi</h1>
+      <div class="guide">
+        <article>
+          <h2>Windows Defender</h2>
+          <ul>
+            <li>Windows Güvenliği → Virüs ve tehdit koruması’nı açık tutun.</li>
+            <li>Gerçek zamanlı koruma ve bulut tabanlı korumayı kapatmayın.</li>
+            <li>Tanımları güncelleyin; haftada bir tam tarama çalıştırın.</li>
+            <li>Denetimli klasör erişimi ile fidye yazılımına karşı korunun.</li>
+          </ul>
+        </article>
+        <article>
+          <h2>macOS XProtect</h2>
+          <ul>
+            <li>Sistem Ayarları → Genel → Yazılım Güncelleme’yi açık tutun.</li>
+            <li>Gatekeeper’ın yalnızca App Store ve tanımlı geliştiricilere izin verdiğinden emin olun.</li>
+            <li>XProtect imzaları macOS güncellemeleriyle gelir; ertelemeyin.</li>
+            <li>Bilinmeyen .dmg ve .pkg dosyalarını açmadan önce kaynağı doğrulayın.</li>
+          </ul>
+        </article>
+        <article>
+          <h2>Android Play Protect</h2>
+          <ul>
+            <li>Play Store → profil → Play Protect’i açın ve tarama yapın.</li>
+            <li>Bilinmeyen kaynaklardan APK yüklemeyi kapalı tutun.</li>
+            <li>Uygulama izinlerini düzenli gözden geçirin.</li>
+            <li>Sistem güncellemelerini yükleyin.</li>
+          </ul>
+        </article>
+        <article>
+          <h2>iOS</h2>
+          <ul>
+            <li>iOS güncellemelerini otomatik yükleyin.</li>
+            <li>Yalnızca App Store uygulamalarını kullanın; profil yüklemelerinden kaçının.</li>
+            <li>Face ID / güçlü parola ve Bul’u açık tutun.</li>
+            <li>Safari’de sahte giriş sayfalarına şifre yazmadan önce adresi kontrol edin.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>Tam Koruma · ömür boyu ücretsiz · veriler kalıcı depolama açıksa PostgreSQL’de tutulur.</p>
+  </footer>
+  <script src="/app.js" defer></script>
+</body>
+</html>
