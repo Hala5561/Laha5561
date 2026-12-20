@@ -9,6 +9,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -18,7 +19,7 @@
     <div class="auth-card">
       <img src="/favicon.svg" alt="" width="52" height="52">
       <h1>KameraMerkezi</h1>
-      <p class="lead">Kendi kameralarınızı tek panelden izleyin. Ömür boyu ücretsizdir.</p>
+      <p class="lead">Kendi kameralarınızı ve herkese açık HD yayınları tek panelden izleyin. Ömür boyu ücretsizdir.</p>
       <div class="auth-tabs">
         <button type="button" id="tab-login" class="active">Giriş</button>
         <button type="button" id="tab-register">Kayıt Ol</button>
@@ -31,7 +32,7 @@
         <button type="submit" class="btn primary" id="auth-submit">Giriş Yap</button>
       </form>
       <p id="auth-error" class="error" hidden></p>
-      <p class="honest-note">Yalnızca size ait, yetkili kameraları ekleyin. Başkasının kamerasına izinsiz erişim yasaktır.</p>
+      <p class="honest-note">Kendi kameralarınız için yalnızca size ait, yetkili yayınları ekleyin. Dünya & Türkiye bölümü yalnızca herkese açık şehir, manzara ve uzay yayınlarını listeler.</p>
     </div>
   </section>
 
@@ -55,6 +56,7 @@
     <nav class="nav" aria-label="Bölümler">
       <button type="button" data-view="izle" class="active">İzle</button>
       <button type="button" data-view="kameralar">Kameralar</button>
+      <button type="button" data-view="dunya">Dünya & Türkiye HD</button>
       <button type="button" data-view="olaylar">Olaylar</button>
       <button type="button" data-view="rehber">RTSP Rehberi</button>
     </nav>
@@ -69,14 +71,22 @@
             <button type="button" data-grid="9">9'lu</button>
           </div>
         </div>
-        <p class="lead">Kendi kameralarınızı 1, 4 veya 9'lu düzende izleyin. Her kareden anlık fotoğraf alabilir, hareket algılamayı açabilirsiniz.</p>
+        <p class="lead">Kendi yetkili kameralarınızı ve ızgaraya eklediğiniz herkese açık HD yayınları 1, 4 veya 9'lu düzende izleyin. Her karede HD rozeti ve tam ekran HD düğmesi vardır.</p>
+        <div class="toolbar quality-bar">
+          <label for="grid-quality">Izgara kalitesi</label>
+          <select id="grid-quality">
+            <option value="1080">Full HD 1080p</option>
+            <option value="720">HD 720p</option>
+            <option value="480">Veri Tasarrufu 480p</option>
+          </select>
+        </div>
         <div id="camera-grid" class="camera-grid grid-1"></div>
         <p id="empty-grid" class="empty" hidden>Henüz kamera yok. Kameralar sekmesinden demo veya WebRTC kamera ekleyin.</p>
       </section>
 
       <section id="view-kameralar" class="view">
         <h1>Kamera yönetimi</h1>
-        <p class="lead">Telefon/PC WebRTC, HLS, MJPEG veya demo test kamerası ekleyin.</p>
+        <p class="lead">Kendi yetkili kameralarınız: Telefon/PC WebRTC, HLS, MJPEG, YouTube Live HD veya demo test kamerası. Herkese açık dünya yayınları ayrı <strong>Dünya & Türkiye HD</strong> sekmesindedir.</p>
         <form id="camera-form" class="panel stack">
           <label for="camera-name">Kamera adı</label>
           <input id="camera-name" maxlength="60" required placeholder="Salon kamerası">
@@ -86,10 +96,12 @@
             <option value="webrtc">Telefon / Bilgisayar Kamerası (WebRTC Canlı Yayın)</option>
             <option value="hls">HLS Canlı Yayın (.m3u8)</option>
             <option value="mjpeg">MJPEG / HTTP Görüntü Akışı</option>
+            <option value="youtube">YouTube Live HD</option>
+            <option value="iframe">Herkese açık gömülü yayın / resmi portal</option>
           </select>
           <div id="url-fields" hidden>
             <label for="camera-url">Yayın adresi</label>
-            <input id="camera-url" type="url" placeholder="https://ornek.local/stream.m3u8">
+            <input id="camera-url" type="text" placeholder="https://ornek.local/stream.m3u8">
           </div>
           <div id="interval-fields" hidden>
             <label for="camera-interval">Anlık görüntü aralığı (1–10 sn)</label>
@@ -99,6 +111,42 @@
         </form>
         <p id="camera-error" class="error" hidden></p>
         <div id="camera-list" class="camera-list"></div>
+      </section>
+
+      <section id="view-dunya" class="view">
+        <h1>Herkese Açık Dünya & Türkiye HD Kameraları</h1>
+        <p class="lead">Yalnızca yasal olarak herkese açık şehir, gökyüzü, sahil, liman ve uzay yayınları. Kendi WebRTC / HLS / MJPEG kameralarınız bu listeden ayrıdır.</p>
+        <p class="honest-note">Özel, izinsiz veya kapalı devre CCTV yayınları yoktur. Uzak yayın geçici olarak kapalıysa oynatıcı yedek uyarı gösterir; resmi portal yeni sekmede açılabilir.</p>
+        <div class="public-toolbar panel">
+          <label for="public-search">Ülke, şehir veya ad ara</label>
+          <input id="public-search" type="search" placeholder="İstanbul, Tokyo, sahil…">
+          <label for="public-category">Kategori</label>
+          <select id="public-category">
+            <option value="">Tüm kategoriler</option>
+            <option value="Türkiye">Türkiye</option>
+            <option value="Dünya Şehirleri">Dünya Şehirleri</option>
+            <option value="Doğa & Sahil">Doğa & Sahil</option>
+            <option value="Uzay & Gökyüzü">Uzay & Gökyüzü</option>
+            <option value="Trafik & Liman">Trafik & Liman</option>
+          </select>
+          <button type="button" id="nearby-btn" class="btn primary">Yakınımdaki Kameraları Bul</button>
+        </div>
+        <p id="nearby-status" class="muted" hidden></p>
+        <div id="public-map" class="public-map" role="region" aria-label="Dünya ve Türkiye kamera haritası"></div>
+        <div id="public-watch" class="panel public-watch" hidden>
+          <div class="row">
+            <strong id="public-watch-title">HD izleme</strong>
+            <span class="badge hd-badge">HD</span>
+            <button type="button" id="public-watch-close" class="btn">Kapat</button>
+          </div>
+          <div id="public-watch-stage" class="tile-stage"></div>
+          <p id="public-watch-fallback" class="offline-note">Uzak yayın geçici olarak kapalıysa, gömülemiyorsa veya üçüncü taraf oynatıcı engellenirse resmi portalı yeni sekmede açın.</p>
+          <div class="row">
+            <a id="public-watch-portal" class="btn" target="_blank" rel="noopener noreferrer">Resmi portalda aç</a>
+            <button type="button" id="public-watch-add" class="btn primary">Izgaraya Ekle</button>
+          </div>
+        </div>
+        <div id="public-list" class="public-list"></div>
       </section>
 
       <section id="view-olaylar" class="view">
@@ -140,6 +188,7 @@
 
   <div id="toast" class="toast" hidden></div>
   <script src="/vendor/hls.min.js"></script>
+  <script src="/vendor/leaflet/leaflet.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

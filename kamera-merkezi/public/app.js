@@ -3,10 +3,18 @@
     user: null,
     cameras: [],
     events: [],
+    publicCameras: [],
     grid: 1,
     selectedId: null,
     players: new Map(),
     deferredInstall: null,
+    hdMode: true,
+    quality: "1080",
+    map: null,
+    markers: new Map(),
+    userLatLng: null,
+    watchCamera: null,
+    watchPlayer: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -49,6 +57,7 @@
 
   function showAuth() {
     stopAllPlayers();
+    stopWatchPlayer();
     authScreen.hidden = false;
     appShell.hidden = true;
   }
@@ -65,7 +74,42 @@
       webrtc: "WebRTC",
       hls: "HLS",
       mjpeg: "MJPEG",
+      youtube: "YouTube HD",
+      iframe: "Portal HD",
     }[type] || type;
+  }
+
+  function youtubeIdFrom(value) {
+    const raw = String(value || "").trim();
+    if (/^[A-Za-z0-9_-]{11}$/.test(raw)) return raw;
+    try {
+      const url = new URL(raw);
+      const host = url.hostname.replace(/^www\./, "").toLowerCase();
+      if (host === "youtu.be") {
+        const id = url.pathname.split("/").filter(Boolean)[0] || "";
+        return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+      }
+      if (host.includes("youtube.com") || host.includes("youtube-nocookie.com")) {
+        if (url.searchParams.get("v") && /^[A-Za-z0-9_-]{11}$/.test(url.searchParams.get("v"))) {
+          return url.searchParams.get("v");
+        }
+        const parts = url.pathname.split("/").filter(Boolean);
+        const marker = parts.findIndex((part) => part === "embed" || part === "live" || part === "shorts");
+        if (marker >= 0 && /^[A-Za-z0-9_-]{11}$/.test(parts[marker + 1] || "")) {
+          return parts[marker + 1];
+        }
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function youtubeEmbedUrl(value) {
+    const id = youtubeIdFrom(value);
+    return id
+    ? `https://www.youtube.com/embed/${id}?autoplay=1&mute=1&playsinline=1&vq=hd1080&rel=0`
+    : null;
   }
 
   function stopPlayer(id) {
@@ -77,6 +121,13 @@
 
   function stopAllPlayers() {
     [...state.players.keys()].forEach(stopPlayer);
+  }
+
+  function stopWatchPlayer() {
+    if (state.watchPlayer) {
+      state.watchPlayer.stop();
+      state.watchPlayer = null;
+    }
   }
 
   function visibleCameras() {
@@ -93,8 +144,8 @@
   }
 
   function drawToCanvas(source, canvas) {
-    const width = source.videoWidth || source.naturalWidth || source.width || 640;
-    const height = source.videoHeight || source.naturalHeight || source.height || 360;
+    const width = source.videoWidth || source.naturalWidth || source.width || 1920;
+    const height = source.videoHeight || source.naturalHeight || source.height || 1080;
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d");
@@ -105,17 +156,17 @@
   function compressJpeg(source, maxBytes = 150 * 1024) {
     const canvas = document.createElement("canvas");
     drawToCanvas(source, canvas);
-    let quality = 0.82;
+    let quality = 0.86;
     let dataUrl = canvas.toDataURL("image/jpeg", quality);
     while (dataUrl.length * 0.75 > maxBytes && quality > 0.35) {
       quality -= 0.1;
       dataUrl = canvas.toDataURL("image/jpeg", quality);
     }
     if (dataUrl.length * 0.75 > maxBytes) {
-      canvas.width = Math.max(160, Math.round(canvas.width * 0.6));
-      canvas.height = Math.max(90, Math.round(canvas.height * 0.6));
+      canvas.width = Math.max(320, Math.round(canvas.width * 0.6));
+      canvas.height = Math.max(180, Math.round(canvas.height * 0.6));
       canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
-      dataUrl = canvas.toDataURL("image/jpeg", 0.6);
+      dataUrl = canvas.toDataURL("image/jpeg", 0.7);
     }
     return dataUrl;
   }
@@ -199,40 +250,55 @@
     }, 700);
   }
 
+  function showOffline(stage, message) {
+    const note = document.createElement("p");
+    note.className = "offline-note";
+    note.textContent = message || "Uzak yayın şu anda çevrimdışı. Lütfen daha sonra yeniden deneyin.";
+    stage.appendChild(note);
+  }
+
   function startDemo(camera, stage) {
     const canvas = document.createElement("canvas");
     canvas.className = "feed";
-    canvas.width = 640;
-    canvas.height = 360;
+    canvas.width = 1920;
+    canvas.height = 1080;
     stage.appendChild(canvas);
     const ctx = canvas.getContext("2d");
     let frame = 0;
     const timer = setInterval(() => {
       frame += 1;
       ctx.fillStyle = "#08202a";
-      ctx.fillRect(0, 0, 640, 360);
+      ctx.fillRect(0, 0, 1920, 1080);
       ctx.fillStyle = "#134e4a";
-      ctx.fillRect(0, 250, 640, 110);
-      const x = 80 + ((frame * 3) % 460);
-      const y = 90 + Math.sin(frame / 12) * 28;
+      ctx.fillRect(0, 750, 1920, 330);
+      const x = 240 + ((frame * 6) % 1380);
+      const y = 270 + Math.sin(frame / 12) * 80;
       ctx.fillStyle = "#5eead4";
       ctx.beginPath();
-      ctx.arc(x, y, 22, 0, Math.PI * 2);
+      ctx.arc(x, y, 54, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "#fbbf24";
-      ctx.fillRect(420, 160 + Math.cos(frame / 16) * 20, 48, 48);
+      ctx.fillRect(1260, 480 + Math.cos(frame / 16) * 50, 120, 120);
       ctx.fillStyle = "#e8f4f2";
-      ctx.font = "20px sans-serif";
-      ctx.fillText(camera.name, 18, 32);
-      ctx.fillText(new Date().toLocaleString("tr-TR"), 18, 58);
+      ctx.font = "48px sans-serif";
+      ctx.fillText(camera.name, 48, 80);
+      ctx.fillText(new Date().toLocaleString("tr-TR"), 48, 140);
       ctx.fillStyle = "#fb7185";
-      ctx.fillText("DEMO CANLI", 500, 32);
+      ctx.fillText("DEMO CANLI · 1080p", 1420, 80);
     }, 80);
     return {
       stop() {
         clearInterval(timer);
       },
     };
+  }
+
+  function hlsSource(camera) {
+    if (camera.playUrl) return camera.playUrl;
+    if (String(camera.sourceUrl || "").includes(".m3u8") && /ibb\.gov\.tr|whatsupcams\.com/i.test(camera.sourceUrl)) {
+      return `/api/public-hls?u=${encodeURIComponent(camera.sourceUrl)}`;
+    }
+    return camera.sourceUrl;
   }
 
   function startHls(camera, stage) {
@@ -242,18 +308,41 @@
     video.autoplay = true;
     video.controls = false;
     stage.appendChild(video);
+    const source = hlsSource(camera);
     let hls = null;
+    const fail = () => showOffline(stage, "Uzak HLS yayın şu anda çevrimdışı veya tarayıcıda açılamadı.");
     if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      video.src = camera.sourceUrl;
+      video.src = source;
+      video.addEventListener("error", fail, { once: true });
     } else if (window.Hls && window.Hls.isSupported()) {
-      hls = new window.Hls({ enableWorker: false });
-      hls.loadSource(camera.sourceUrl);
+      hls = new window.Hls({
+        enableWorker: false,
+        startLevel: state.hdMode ? -1 : 0,
+        capLevelToPlayerSize: !state.hdMode,
+        autoStartLoad: true,
+      });
+      hls.loadSource(source);
       hls.attachMedia(video);
+      hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+        if (state.hdMode && hls.levels && hls.levels.length) {
+          hls.currentLevel = hls.levels.length - 1;
+        }
+      });
+      hls.on(window.Hls.Events.ERROR, (_event, data) => {
+        if (data && data.fatal) fail();
+      });
     } else {
-      video.src = camera.sourceUrl;
+      video.src = source;
     }
     video.play().catch(() => {});
     return {
+      hls,
+      video,
+      boostHd() {
+        if (hls && hls.levels && hls.levels.length) {
+          hls.currentLevel = hls.levels.length - 1;
+        }
+      },
       stop() {
         if (hls) hls.destroy();
         video.pause();
@@ -272,12 +361,69 @@
       const join = camera.sourceUrl.includes("?") ? "&" : "?";
       img.src = isSnapshot ? `${camera.sourceUrl}${join}_ts=${Date.now()}` : camera.sourceUrl;
     };
+    img.addEventListener("error", () => showOffline(stage, "Uzak görüntü akışı şu anda çevrimdışı."));
     apply();
     const timer = isSnapshot ? setInterval(apply, camera.refreshInterval * 1000) : null;
     return {
       stop() {
         if (timer) clearInterval(timer);
         img.src = "";
+      },
+    };
+  }
+
+  function startYoutube(camera, stage) {
+    const embed = youtubeEmbedUrl(camera.sourceUrl || camera.url);
+    if (!embed) {
+      showOffline(stage, "YouTube yayın kimliği çözülemedi.");
+      return { stop() {} };
+    }
+    const iframe = document.createElement("iframe");
+    iframe.src = embed;
+    iframe.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+    iframe.allowFullscreen = true;
+    iframe.referrerPolicy = "strict-origin-when-cross-origin";
+    iframe.title = camera.name;
+    stage.appendChild(iframe);
+    const timer = setTimeout(() => {
+      try {
+        if (!iframe.contentWindow) {
+          showOffline(stage, "YouTube yayını şu anda gömülemedi. Resmi sayfayı açın.");
+        }
+      } catch {
+        // cross-origin iframe is expected when the embed loads
+      }
+    }, 8000);
+    return {
+      stop() {
+        clearTimeout(timer);
+        iframe.src = "";
+      },
+    };
+  }
+
+  function startIframe(camera, stage) {
+    const iframe = document.createElement("iframe");
+    iframe.src = camera.sourceUrl || camera.url;
+    iframe.allow = "autoplay; fullscreen";
+    iframe.referrerPolicy = "no-referrer-when-downgrade";
+    iframe.title = camera.name;
+    stage.appendChild(iframe);
+    const fallback = document.createElement("p");
+    fallback.className = "offline-note";
+    fallback.hidden = true;
+    fallback.textContent = "Bu resmi portal gömülü oynatmayı engelliyor olabilir. Tam izlemek için resmi portalı açın.";
+    stage.appendChild(fallback);
+    const timer = setTimeout(() => {
+      fallback.hidden = false;
+    }, 3500);
+    iframe.addEventListener("load", () => {
+      clearTimeout(timer);
+    });
+    return {
+      stop() {
+        clearTimeout(timer);
+        iframe.src = "";
       },
     };
   }
@@ -329,17 +475,23 @@
     };
   }
 
+  function startByType(camera, stage) {
+    if (camera.type === "demo" || camera.streamType === "demo") return startDemo(camera, stage);
+    if (camera.type === "hls" || camera.streamType === "hls") return startHls(camera, stage);
+    if (camera.type === "mjpeg" || camera.streamType === "mjpeg") return startMjpeg(camera, stage);
+    if (camera.type === "youtube" || camera.streamType === "youtube") return startYoutube(camera, stage);
+    if (camera.type === "iframe" || camera.streamType === "iframe") return startIframe(camera, stage);
+    return startWebrtc(camera, stage);
+  }
+
   function mountPlayer(camera, tile) {
     stopPlayer(camera.id);
     const stage = tile.querySelector(".tile-stage");
     stage.innerHTML = "";
-    let player;
-    if (camera.type === "demo") player = startDemo(camera, stage);
-    else if (camera.type === "hls") player = startHls(camera, stage);
-    else if (camera.type === "mjpeg") player = startMjpeg(camera, stage);
-    else player = startWebrtc(camera, stage);
+    const player = startByType(camera, stage);
     const wrapped = {
       motionTimer: null,
+      boostHd: player.boostHd,
       stop() {
         if (wrapped.motionTimer) clearInterval(wrapped.motionTimer);
         player.stop();
@@ -364,10 +516,11 @@
           <div class="tile-meta">
             <strong>${escapeHtml(camera.name)}</strong>
             <span class="badge">${typeLabel(camera.type)}</span>
+            <span class="badge hd-badge">HD</span>
           </div>
           <div class="tile-actions">
             <button type="button" class="btn" data-snap="${camera.id}">📸 Anlık Fotoğraf</button>
-            <button type="button" class="btn" data-full="${camera.id}">Tam ekran</button>
+            <button type="button" class="btn" data-full="${camera.id}">Tam ekran HD</button>
           </div>
         </article>`
       )
@@ -400,6 +553,7 @@
             <div class="row">
               <strong>${escapeHtml(camera.name)}</strong>
               <span class="badge">${typeLabel(camera.type)}</span>
+              <span class="badge hd-badge">HD</span>
             </div>
             ${link ? `<label>Yayın bağlantısı</label><input readonly value="${escapeHtml(link)}">` : ""}
             ${camera.sourceUrl ? `<p class="muted">${escapeHtml(camera.sourceUrl)}</p>` : ""}
@@ -436,6 +590,153 @@
       .join("");
   }
 
+  function haversineKm(lat1, lng1, lat2, lng2) {
+    const toRad = (value) => (value * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function filteredPublicCameras() {
+    const query = $("public-search").value.trim().toLocaleLowerCase("tr-TR");
+    const category = $("public-category").value;
+    let items = state.publicCameras.filter((camera) => {
+      const hay = `${camera.name} ${camera.city} ${camera.country} ${camera.category}`.toLocaleLowerCase("tr-TR");
+      return (!query || hay.includes(query)) && (!category || camera.category === category);
+    });
+    if (state.userLatLng) {
+      items = items
+        .map((camera) => ({
+          ...camera,
+          distanceKm: haversineKm(state.userLatLng.lat, state.userLatLng.lng, camera.lat, camera.lng),
+        }))
+        .sort((a, b) => a.distanceKm - b.distanceKm);
+    }
+    return items;
+  }
+
+  function ensureMap() {
+    if (state.map || !window.L) return;
+    state.map = window.L.map("public-map", { worldCopyJump: true }).setView([30, 20], 2);
+    window.L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap",
+      maxZoom: 19,
+    }).addTo(state.map);
+  }
+
+  function renderPublicMap(cameras) {
+    ensureMap();
+    if (!state.map) return;
+    state.markers.forEach((marker) => marker.remove());
+    state.markers.clear();
+    cameras.forEach((camera, index) => {
+      const marker = window.L.circleMarker([camera.lat, camera.lng], {
+        radius: state.userLatLng && index < 3 ? 10 : 7,
+        color: state.userLatLng && index < 3 ? "#fbbf24" : "#2dd4bf",
+        fillColor: state.userLatLng && index < 3 ? "#f59e0b" : "#0f766e",
+        fillOpacity: 0.9,
+        weight: 2,
+      }).addTo(state.map);
+      marker.bindPopup(`<strong>${escapeHtml(camera.name)}</strong><br>${escapeHtml(camera.city)}, ${escapeHtml(camera.country)}`);
+      marker.on("click", () => watchPublicCamera(camera));
+      state.markers.set(camera.id, marker);
+    });
+    if (state.userLatLng) {
+      const userMarker = window.L.circleMarker([state.userLatLng.lat, state.userLatLng.lng], {
+        radius: 8,
+        color: "#fb7185",
+        fillColor: "#fb7185",
+        fillOpacity: 0.9,
+      }).addTo(state.map);
+      userMarker.bindPopup("Konumunuz");
+      state.markers.set("user", userMarker);
+      const nearest = cameras.filter((camera) => camera.city !== "ISS").slice(0, 3);
+      if (nearest.length) {
+        const bounds = window.L.latLngBounds([
+          [state.userLatLng.lat, state.userLatLng.lng],
+          ...nearest.map((camera) => [camera.lat, camera.lng]),
+        ]);
+        state.map.fitBounds(bounds.pad(0.3));
+      }
+    }
+    setTimeout(() => state.map.invalidateSize(), 80);
+  }
+
+  function renderPublicList() {
+    const cameras = filteredPublicCameras();
+    renderPublicMap(cameras);
+    const list = $("public-list");
+    if (!cameras.length) {
+      list.innerHTML = `<p class="empty">Eşleşen herkese açık kamera yok.</p>`;
+      return;
+    }
+    list.innerHTML = cameras
+      .map((camera, index) => {
+        const km =
+          camera.distanceKm != null
+            ? `<span class="km-badge">${camera.distanceKm < 10 ? camera.distanceKm.toFixed(1) : Math.round(camera.distanceKm)} km</span>`
+            : "";
+        return `
+          <article class="public-card ${state.userLatLng && index < 3 ? "nearest" : ""}" data-public-id="${camera.id}">
+            <div class="row">
+              <strong>${escapeHtml(camera.name)}</strong>
+              <span class="badge hd-badge">${escapeHtml(camera.quality)}</span>
+              ${km}
+            </div>
+            <p class="muted">${escapeHtml(camera.city)}, ${escapeHtml(camera.country)} · ${escapeHtml(camera.category)}</p>
+            <p class="muted">${escapeHtml(camera.attribution || "")}</p>
+            <div class="row">
+              <button type="button" class="btn primary" data-public-watch="${camera.id}">İzle (HD)</button>
+              <button type="button" class="btn" data-public-add="${camera.id}">Izgaraya Ekle</button>
+            </div>
+          </article>`;
+      })
+      .join("");
+  }
+
+  function watchPublicCamera(camera) {
+    state.watchCamera = camera;
+    $("public-watch").hidden = false;
+    $("public-watch-title").textContent = camera.name;
+    $("public-watch-portal").href = camera.portalUrl || camera.url;
+    $("public-watch-fallback").hidden = false;
+    stopWatchPlayer();
+    const stage = $("public-watch-stage");
+    stage.innerHTML = "";
+    state.watchPlayer = startByType(
+      {
+        ...camera,
+        type: camera.streamType,
+        sourceUrl: camera.url,
+        name: camera.name,
+      },
+      stage
+    );
+    $("public-watch").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  async function addPublicCamera(camera) {
+    await api("/api/cameras", {
+      method: "POST",
+      body: JSON.stringify({
+        name: camera.name.slice(0, 60),
+        type: camera.streamType,
+        sourceUrl: camera.url,
+      }),
+    });
+    await loadCameras();
+    toast("Herkese açık HD kamera ızgaraya eklendi.");
+  }
+
+  async function loadPublicCameras() {
+    const data = await api("/api/public-cameras");
+    state.publicCameras = data.cameras || [];
+    renderPublicList();
+  }
+
   async function loadCameras() {
     const data = await api("/api/cameras");
     state.cameras = data.cameras;
@@ -453,9 +754,14 @@
   async function bootApp() {
     const health = await api("/api/health");
     $("storage-pill").textContent = health.storage;
+    const savedQuality = localStorage.getItem("km-quality") || "1080";
+    state.quality = savedQuality;
+    state.hdMode = savedQuality !== "480";
+    $("grid-quality").value = savedQuality;
     showApp();
     await loadCameras();
     await loadEvents();
+    await loadPublicCameras();
   }
 
   $("tab-login").addEventListener("click", () => {
@@ -508,6 +814,9 @@
       document.querySelectorAll(".view").forEach((view) => view.classList.remove("active"));
       button.classList.add("active");
       $(`view-${button.dataset.view}`).classList.add("active");
+      if (button.dataset.view === "dunya") {
+        renderPublicList();
+      }
     });
   });
 
@@ -520,10 +829,23 @@
     });
   });
 
+  $("grid-quality").addEventListener("change", () => {
+    state.quality = $("grid-quality").value;
+    state.hdMode = state.quality !== "480";
+    localStorage.setItem("km-quality", state.quality);
+    renderGrid();
+  });
+
   $("camera-type").addEventListener("change", () => {
     const type = $("camera-type").value;
-    $("url-fields").hidden = !(type === "hls" || type === "mjpeg");
+    $("url-fields").hidden = !(type === "hls" || type === "mjpeg" || type === "youtube" || type === "iframe");
     $("interval-fields").hidden = type !== "mjpeg";
+    $("camera-url").placeholder =
+      type === "youtube"
+        ? "https://www.youtube.com/watch?v=........... veya video kimliği"
+        : type === "iframe"
+          ? "https://resmi-portal.ornek/kamera"
+          : "https://ornek.local/stream.m3u8";
   });
 
   cameraForm.addEventListener("submit", async (event) => {
@@ -614,7 +936,60 @@
     }
     if (full) {
       const tile = full.closest(".camera-tile");
+      const player = state.players.get(full.dataset.full);
+      if (player && player.boostHd) player.boostHd();
       if (tile.requestFullscreen) tile.requestFullscreen().catch(() => {});
+    }
+  });
+
+  $("public-search").addEventListener("input", renderPublicList);
+  $("public-category").addEventListener("change", renderPublicList);
+  $("nearby-btn").addEventListener("click", () => {
+    const status = $("nearby-status");
+    if (!navigator.geolocation) {
+      status.hidden = false;
+      status.textContent = "Tarayıcı konum özelliğini desteklemiyor.";
+      return;
+    }
+    status.hidden = false;
+    status.textContent = "Konum izni bekleniyor…";
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        state.userLatLng = { lat: position.coords.latitude, lng: position.coords.longitude };
+        status.textContent = "Yakındaki herkese açık HD kameralar mesafeye göre sıralandı.";
+        renderPublicList();
+      },
+      () => {
+        status.textContent = "Konum izni verilmedi. Kameralar haritada yine de listelenir.";
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  });
+
+  $("public-list").addEventListener("click", async (event) => {
+    const watch = event.target.closest("[data-public-watch]");
+    const add = event.target.closest("[data-public-add]");
+    const id = (watch || add)?.dataset.publicWatch || (watch || add)?.dataset.publicAdd;
+    const camera = state.publicCameras.find((item) => item.id === id);
+    if (!camera) return;
+    try {
+      if (watch) watchPublicCamera(camera);
+      if (add) await addPublicCamera(camera);
+    } catch (error) {
+      toast(error.message);
+    }
+  });
+
+  $("public-watch-close").addEventListener("click", () => {
+    stopWatchPlayer();
+    $("public-watch").hidden = true;
+  });
+  $("public-watch-add").addEventListener("click", async () => {
+    if (!state.watchCamera) return;
+    try {
+      await addPublicCamera(state.watchCamera);
+    } catch (error) {
+      toast(error.message);
     }
   });
 

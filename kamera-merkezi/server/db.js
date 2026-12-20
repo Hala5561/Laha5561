@@ -127,7 +127,30 @@ async function initPostgres(connectionString) {
   await pool.query(`CREATE INDEX IF NOT EXISTS cameras_user_id_idx ON cameras (user_id)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS cameras_stream_token_idx ON cameras (stream_token)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS events_user_created_idx ON events (user_id, created_at DESC)`);
+  await relaxCameraTypeConstraint();
   mode = "postgres";
+}
+
+async function relaxCameraTypeConstraint() {
+  const result = await pool.query(`
+    SELECT c.conname, pg_get_constraintdef(c.oid) AS def
+    FROM pg_constraint c
+    JOIN pg_class t ON t.oid = c.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE n.nspname = 'public'
+      AND t.relname = 'cameras'
+      AND c.contype = 'c'
+  `);
+  for (const row of result.rows) {
+    const def = String(row.def || "").toLowerCase();
+    if (def.includes("type") && (def.includes("webrtc") || def.includes("hls") || def.includes("mjpeg") || def.includes("demo"))) {
+      await pool.query(`ALTER TABLE cameras DROP CONSTRAINT IF EXISTS ${quoteIdent(row.conname)}`);
+    }
+  }
+}
+
+function quoteIdent(name) {
+  return `"${String(name).replace(/"/g, '""')}"`;
 }
 
 async function init() {

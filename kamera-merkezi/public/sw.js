@@ -1,4 +1,4 @@
-const CACHE = "kamera-merkezi-v2";
+const CACHE = "kamera-merkezi-v3";
 const ASSETS = [
   "/",
   "/index.html",
@@ -11,6 +11,8 @@ const ASSETS = [
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/vendor/hls.min.js",
+  "/vendor/leaflet/leaflet.css",
+  "/vendor/leaflet/leaflet.js",
 ];
 
 self.addEventListener("install", (event) => {

@@ -133,8 +133,47 @@ test("KameraMerkezi API", async (t) => {
   const cameraId = webrtc.data.camera.id;
   const oldToken = webrtc.data.camera.streamToken;
 
+  const publicCatalog = await json(base, "/api/public-cameras");
+  assert.equal(publicCatalog.response.status, 200);
+  assert.equal(publicCatalog.data.title, "Herkese Açık Dünya & Türkiye HD Kameraları");
+  assert.ok(publicCatalog.data.cameras.length >= 20);
+  const sample = publicCatalog.data.cameras[0];
+  assert.ok(sample.name && sample.city && sample.country && sample.category);
+  assert.equal(typeof sample.lat, "number");
+  assert.equal(typeof sample.lng, "number");
+  assert.ok(sample.quality && sample.streamType && sample.url);
+  const istanbul = publicCatalog.data.cameras.find((camera) => camera.city === "İstanbul");
+  assert.ok(istanbul);
+  const iss = publicCatalog.data.cameras.find((camera) => camera.category === "Uzay & Gökyüzü");
+  assert.ok(iss);
+
+  const youtube = await json(base, "/api/cameras", {
+    method: "POST",
+    cookie,
+    body: {
+      name: "ISS HD",
+      type: "youtube",
+      sourceUrl: "https://www.youtube.com/watch?v=1NnJYU17ulc",
+    },
+  });
+  assert.equal(youtube.response.status, 201);
+  assert.equal(youtube.data.camera.type, "youtube");
+  assert.match(youtube.data.camera.sourceUrl, /1NnJYU17ulc/);
+
+  const iframe = await json(base, "/api/cameras", {
+    method: "POST",
+    cookie,
+    body: {
+      name: "Trabzon Portal",
+      type: "iframe",
+      sourceUrl: "https://trabzon.bel.tr/Web/SehirKameralari",
+    },
+  });
+  assert.equal(iframe.response.status, 201);
+  assert.equal(iframe.data.camera.type, "iframe");
+
   const listed = await json(base, "/api/cameras", { cookie });
-  assert.equal(listed.data.cameras.length, 2);
+  assert.equal(listed.data.cameras.length, 4);
 
   const patched = await json(base, `/api/cameras/${demo.data.camera.id}`, {
     method: "PATCH",
