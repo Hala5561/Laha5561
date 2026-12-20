@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""AnimeStüdyo masaüstü dönüştürücü: Çizgi Sinema HD, hızlı OpenCV ve AnimeGANv2 ONNX."""
+"""AnimeStüdyo masaüstü dönüştürücü: 3D Sinema HD, Çizgi Sinema HD, hızlı OpenCV ve AnimeGANv2 ONNX."""
 
 from __future__ import annotations
 
@@ -211,12 +211,48 @@ def unsharp(frame, amount=0.45):
     return cv2.addWeighted(frame, 1.0 + amount, blur, -amount, 0)
 
 
+def sinema_3d(frame):
+    import cv2
+    import numpy as np
+
+    smooth = cv2.bilateralFilter(frame, d=5, sigmaColor=26, sigmaSpace=26)
+    blur = cv2.GaussianBlur(smooth, (0, 0), 6.5)
+    relief = cv2.addWeighted(smooth, 1.35, blur, -0.35, 0)
+    gray = cv2.cvtColor(relief, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    nx = -gx * 2.6
+    ny = -gy * 2.6
+    nz = np.ones_like(gray)
+    norm = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6
+    nx, ny, nz = nx / norm, ny / norm, nz / norm
+    lx, ly, lz = 0.42, 0.58, 0.70
+    llen = (lx * lx + ly * ly + lz * lz) ** 0.5
+    lx, ly, lz = lx / llen, ly / llen, lz / llen
+    ndotl = np.clip(nx * lx + ny * ly + nz * lz, 0.0, 1.0)
+    hx, hy, hz = lx, ly, lz + 1.0
+    hlen = (hx * hx + hy * hy + hz * hz) ** 0.5
+    spec = np.clip((nx * hx + ny * hy + nz * hz) / hlen, 0.0, 1.0) ** 28
+    lit = relief.astype(np.float32)
+    lit *= (0.82 + 0.30 * ndotl)[:, :, None]
+    lit += spec[:, :, None] * 36.0
+    lit = np.clip(lit, 0, 255).astype(np.uint8)
+    hsv = cv2.cvtColor(lit, cv2.COLOR_BGR2HSV).astype(np.float32)
+    hsv[:, :, 1] = np.clip(hsv[:, :, 1] * 1.28, 0, 255)
+    hsv[:, :, 2] = np.clip(hsv[:, :, 2] * 1.04, 0, 255)
+    graded = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+    warm = graded.astype(np.float32)
+    warm[:, :, 2] = np.clip(warm[:, :, 2] * 1.05 + 2.0, 0, 255)
+    warm[:, :, 0] = np.clip(warm[:, :, 0] * 0.98, 0, 255)
+    return unsharp(np.clip(warm, 0, 255).astype(np.uint8), 0.82)
+
+
 def cizgi_sinema(frame, line=0.82, levels=7):
     import cv2
     import numpy as np
 
-    smooth = cv2.bilateralFilter(frame, d=9, sigmaColor=68, sigmaSpace=68)
-    smooth = cv2.bilateralFilter(smooth, d=7, sigmaColor=52, sigmaSpace=52)
+    smooth = cv2.bilateralFilter(frame, d=5, sigmaColor=32, sigmaSpace=32)
+    smooth = cv2.bilateralFilter(smooth, d=5, sigmaColor=24, sigmaSpace=24)
     lab = cv2.cvtColor(smooth, cv2.COLOR_BGR2LAB).astype(np.float32)
     luma = lab[:, :, 0] / 255.0
     stepped = np.round(luma * levels) / levels
@@ -246,7 +282,7 @@ def cizgi_sinema(frame, line=0.82, levels=7):
     warm = graded.astype(np.float32)
     warm[:, :, 2] = np.clip(warm[:, :, 2] * 1.04 + 3.0, 0, 255)
     warm[:, :, 0] = np.clip(warm[:, :, 0] * 0.98, 0, 255)
-    return unsharp(np.clip(warm, 0, 255).astype(np.uint8), 0.42)
+    return unsharp(np.clip(warm, 0, 255).astype(np.uint8), 0.72)
 
 
 def even(value: int) -> int:
@@ -293,6 +329,8 @@ def default_output(src: Path, mode: str, style: str) -> Path:
     suffix = ".png" if src.suffix.lower() in IMAGE_EXT else ".mp4"
     if mode == "ai":
         tag = style
+    elif mode == "3d-sinema":
+        tag = "3d-sinema"
     elif mode == "cizgi-sinema":
         tag = "cizgi-sinema"
     else:
@@ -356,6 +394,8 @@ def mux_audio(silent_video: Path, source: Path, dest: Path) -> None:
 def stylize(frame, mode: str, session):
     if mode == "ai":
         return session.process(frame)
+    if mode == "3d-sinema":
+        return sinema_3d(frame)
     if mode == "cizgi-sinema":
         return cizgi_sinema(frame)
     return fast_anime(frame)
@@ -428,17 +468,19 @@ def process_video(
 
 
 def resolve_mode(args: argparse.Namespace) -> str:
-    raw = (args.mod or args.mode or "cizgi-sinema").strip().lower()
+    raw = (args.mod or args.mode or "3d-sinema").strip().lower()
     aliases = {
         "fast": "fast",
         "hizli": "fast",
         "ai": "ai",
+        "3d-sinema": "3d-sinema",
+        "3dsinema": "3d-sinema",
         "cizgi-sinema": "cizgi-sinema",
         "cizgisinema": "cizgi-sinema",
-        "hd": "cizgi-sinema",
+        "hd": "3d-sinema",
     }
     if raw not in aliases:
-        fail("Mod fast, cizgi-sinema veya ai olmalıdır.")
+        fail("Mod 3d-sinema, cizgi-sinema, fast veya ai olmalıdır.")
     return aliases[raw]
 
 
@@ -463,8 +505,10 @@ def convert(args: argparse.Namespace) -> None:
     if mode == "ai":
         say("Mod    : Gerçek Yapay Zeka (AnimeGANv2)")
         say(f"Stil   : {style}")
+    elif mode == "3d-sinema":
+        say("Mod    : 3D Sinema HD (yerel kontrast + speküler + HD unsharp)")
     elif mode == "cizgi-sinema":
-        say("Mod    : Çizgi Sinema HD (bilateral + cel + DoG mürekkep)")
+        say("Mod    : Çizgi Sinema HD (hafif bilateral + cel + DoG mürekkep)")
     else:
         say("Mod    : Hızlı Anime")
     if kalite:
@@ -482,16 +526,19 @@ def interactive() -> argparse.Namespace:
     say("====================================")
     say(" AnimeStüdyo Masaüstü Dönüştürücü")
     say("====================================")
-    say("1) Çizgi Sinema HD")
-    say("2) Hızlı Anime Modu")
-    say("3) Gerçek Yapay Zeka Modu (AnimeGANv2)")
-    choice = input("Seçiminiz [1/2/3]: ").strip() or "1"
-    if choice == "3":
+    say("1) 3D Sinema HD")
+    say("2) Çizgi Sinema HD")
+    say("3) Hızlı Anime Modu")
+    say("4) Gerçek Yapay Zeka Modu (AnimeGANv2)")
+    choice = input("Seçiminiz [1/2/3/4]: ").strip() or "1"
+    if choice == "4":
         mode = "ai"
-    elif choice == "2":
+    elif choice == "3":
         mode = "fast"
-    else:
+    elif choice == "2":
         mode = "cizgi-sinema"
+    else:
+        mode = "3d-sinema"
     style = "hayao"
     if mode == "ai":
         say("Stil seçin: hayao / shinkai / paprika")
@@ -519,8 +566,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="AnimeStüdyo masaüstü anime dönüştürücü")
     parser.add_argument("--input", help="Kaynak video veya fotoğraf")
     parser.add_argument("--output", help="Çıktı dosyası")
-    parser.add_argument("--mode", choices=["fast", "ai", "cizgi-sinema"], default="cizgi-sinema")
-    parser.add_argument("--mod", choices=["fast", "hizli", "ai", "cizgi-sinema"], default=None)
+    parser.add_argument("--mode", choices=["fast", "ai", "cizgi-sinema", "3d-sinema"], default="3d-sinema")
+    parser.add_argument("--mod", choices=["fast", "hizli", "ai", "cizgi-sinema", "3d-sinema"], default=None)
     parser.add_argument("--style", choices=["hayao", "shinkai", "paprika"], default="hayao")
     parser.add_argument("--kalite", choices=["hd", "fullhd"], default=None, help="hd=720p, fullhd=1080p")
     parser.add_argument("--fps", type=float, default=None)

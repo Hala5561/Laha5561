@@ -11,7 +11,10 @@ const appSource = await readFile(path.join(ROOT, "public", "app.js"), "utf8");
 assert.match(engineSource, /FRAG_SMOOTH/);
 assert.match(engineSource, /FRAG_LOOK/);
 assert.match(engineSource, /webglcontextlost/);
+assert.match(engineSource, /3d-sinema/);
 assert.match(engineSource, /cizgi-sinema/);
+assert.match(engineSource, /uDepth3d/);
+assert.match(engineSource, /casSharpen/);
 assert.doesNotMatch(engineSource, /for \(int i = -3; i <= 3; i\+\+\)/);
 assert.match(appSource, /requestVideoFrameCallback/);
 assert.match(appSource, /captureStream\(30\)|captureStream\(fps\)/);
@@ -46,7 +49,7 @@ try {
     ctx.fillRect(40, 40, 80, 90);
     const preview = AnimeSize.previewSize(1920, 1080);
     const started = performance.now();
-    engine.render(src, ANIME_STYLES["cizgi-sinema"], "cizgi-sinema", 320, 180);
+    engine.render(src, ANIME_STYLES["3d-sinema"], "3d-sinema", 320, 180);
     const elapsed = performance.now() - started;
     return new Promise((resolve) => {
       const finish = () => {
@@ -73,10 +76,11 @@ try {
   });
 
   assert.ok(result.nonzero > 20, "işlenen kare boş görünüyor");
-  assert.ok(Math.max(result.preview.width, result.preview.height) <= 720, "önizleme 720px sınırını aşıyor");
+  assert.ok(Math.max(result.preview.width, result.preview.height) <= 960, "önizleme 960px sınırını aşıyor");
   if (result.hardware) {
     assert.ok(result.elapsed < 80, `kare süresi yüksek: ${result.elapsed}ms`);
   }
+  assert.ok(result.styles.includes("3d-sinema"));
   assert.ok(result.styles.includes("cizgi-sinema"));
   assert.ok(result.styles.includes("ghibli"));
   assert.ok(result.styles.includes("shinkai"));

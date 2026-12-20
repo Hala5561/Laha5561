@@ -41,11 +41,15 @@ async function runViewport(browser, viewport) {
   });
   await new Promise((resolve) => setTimeout(resolve, 400));
   const previewLong = await page.$eval("#anime-canvas", (el) => Math.max(el.width, el.height));
-  if (previewLong > 720) fail(`${viewport.name}: preview canvas too large (${previewLong})`);
+  const previewCap = viewport.width < 700 ? 720 : 960;
+  if (previewLong > previewCap) fail(`${viewport.name}: preview canvas too large (${previewLong})`);
 
   const defaultStyle = await page.$eval(".style-btn.active", (el) => el.dataset.style);
-  if (defaultStyle !== "cizgi-sinema") fail(`${viewport.name}: default style is ${defaultStyle}`);
-  const styles = ["ghibli", "shinkai", "modern", "suluboya", "cyberpunk", "cizgi-sinema"];
+  if (defaultStyle !== "3d-sinema") fail(`${viewport.name}: default style is ${defaultStyle}`);
+  const sharpSlider = await page.$("#sharpness");
+  const depthSlider = await page.$("#depth3d");
+  if (!sharpSlider || !depthSlider) fail(`${viewport.name}: netlik / 3D sliders missing`);
+  const styles = ["cizgi-sinema", "ghibli", "shinkai", "modern", "suluboya", "cyberpunk", "3d-sinema"];
   for (const style of styles) {
     await page.click(`[data-style="${style}"]`);
     await new Promise((resolve) => setTimeout(resolve, 180));

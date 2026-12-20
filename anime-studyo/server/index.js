@@ -21,6 +21,7 @@ const DESKTOP_FILES = [
 ];
 
 const STYLES = new Set([
+  "3d-sinema",
   "cizgi-sinema",
   "ghibli",
   "shinkai",
@@ -30,6 +31,7 @@ const STYLES = new Set([
   "klasik",
   "manga",
   "shonen",
+  "3D Sinema HD",
   "Çizgi Sinema HD",
   "Studio Ghibli",
   "Makoto Shinkai",
@@ -102,12 +104,14 @@ function clampNumber(value, min, max, fallback) {
 function sanitizeSettings(input) {
   const src = input && typeof input === "object" && !Array.isArray(input) ? input : {};
   return {
-    lineStrength: clampNumber(src.lineStrength, 0, 2, 0.85),
-    saturation: clampNumber(src.saturation, 0, 2.5, 1.2),
-    smoothing: clampNumber(src.smoothing, 0, 1, 0.62),
-    celLevels: Math.round(clampNumber(src.celLevels, 2, 12, 6)),
+    lineStrength: clampNumber(src.lineStrength, 0, 2, 0.16),
+    saturation: clampNumber(src.saturation, 0, 2.5, 1.28),
+    smoothing: clampNumber(src.smoothing, 0, 1, 0.18),
+    celLevels: Math.round(clampNumber(src.celLevels, 2, 12, 12)),
     brightness: clampNumber(src.brightness, 0.4, 1.8, 1.04),
-    contrast: clampNumber(src.contrast, 0.4, 2, 1.12),
+    contrast: clampNumber(src.contrast, 0.4, 2, 1.1),
+    sharpness: clampNumber(src.sharpness, 0, 1.5, 0.82),
+    depth3d: clampNumber(src.depth3d, 0, 1.5, 0.86),
   };
 }
 
@@ -278,7 +282,7 @@ app.post("/api/convert-video", rateLimit(12, 60_000), (req, res) => {
       if (!req.file) {
         throw httpError(400, "Dönüştürülecek video dosyası gerekli.");
       }
-      const style = req.body && req.body.style ? sanitizeStyle(req.body.style) : "cizgi-sinema";
+      const style = req.body && req.body.style ? sanitizeStyle(req.body.style) : "3d-sinema";
       const job = convert.createJob({
         file: req.file,
         style,

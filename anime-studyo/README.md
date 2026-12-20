@@ -1,8 +1,8 @@
 # AnimeStüdyo
 
-Türkçe, ömür boyu ücretsiz **Video → HD Çizgi Sinema Dönüştürücü**. Canlı önizleme hafif WebGL2/WebGL hattıyla cihazda çalışır. Tam video için varsayılan yol donmayan **Hızlı Sunucu HD MP4** (`ffmpeg-static`) dönüşümüdür; isteğe bağlı **Tarayıcıda Dönüştür (Çevrimdışı)** da vardır. Varsayılan stil **Çizgi Sinema HD**’dir. Ön ayarlar ve dönüşüm geçmişi `DATABASE_URL` varsa PostgreSQL’de kalıcı tutulur.
+Türkçe, ömür boyu ücretsiz **Video → 3D Sinema HD Dönüştürücü**. Canlı önizleme keskin WebGL2/WebGL hattıyla cihazda çalışır; 3D yüzey kabartması, speküler ışık ve CAS keskinleştirme kullanır. Tam video için varsayılan yol donmayan **Hızlı Sunucu HD MP4** (`ffmpeg-static`) dönüşümüdür; isteğe bağlı **Tarayıcıda Dönüştür (Çevrimdışı)** da vardır. Varsayılan stil **3D Sinema HD**’dir. Ön ayarlar ve dönüşüm geçmişi `DATABASE_URL` varsa PostgreSQL’de kalıcı tutulur.
 
-Ayrıca indirilebilir **PC AI (AnimeGANv2) Masaüstü Dönüştürücü** paketi vardır. Masaüstü araç `--mod cizgi-sinema` ve `--kalite hd|fullhd` seçeneklerini destekler; ONNX için CUDA / DirectML / CoreML / CPU otomatik seçilir.
+Ayrıca indirilebilir **PC AI (AnimeGANv2) Masaüstü Dönüştürücü** paketi vardır. Masaüstü araç `--mod 3d-sinema`, `--mod cizgi-sinema` ve `--kalite hd|fullhd` seçeneklerini destekler; ONNX için CUDA / DirectML / CoreML / CPU otomatik seçilir.
 
 ## Çalıştırma
 
