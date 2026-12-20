@@ -192,6 +192,7 @@ test("AnimeStüdyo API", async (t) => {
   const py = files.find((file) => file.name === "anime_cevirici.py");
   const pyText = py.content.toString("utf8");
   assert.match(pyText, /AnimeGANv2/);
+  assert.match(pyText, /3d-sinema/);
   assert.match(pyText, /cizgi-sinema/);
   assert.match(pyText, /CUDAExecutionProvider/);
   assert.match(pyText, /DmlExecutionProvider/);

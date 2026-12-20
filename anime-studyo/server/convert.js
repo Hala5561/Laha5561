@@ -10,6 +10,8 @@ const JOB_TTL_MS = 30 * 60 * 1000;
 const MAX_UPLOAD_BYTES = 150 * 1024 * 1024;
 const MAX_DURATION_SEC = 8 * 60;
 const STYLE_ALIASES = {
+  "3d-sinema": "3d-sinema",
+  "3D Sinema HD": "3d-sinema",
   "cizgi-sinema": "cizgi-sinema",
   "Çizgi Sinema HD": "cizgi-sinema",
   ghibli: "ghibli",
@@ -31,122 +33,195 @@ const STYLE_ALIASES = {
 };
 
 const STYLE_LOOKS = {
+  "3d-sinema": {
+    bilateral: "sigmaS=2.0:sigmaR=0.035:planes=7",
+    hqdn3d: "1.2:1.2:2:2",
+    sat: 1.28,
+    contrast: 1.08,
+    brightness: 0.02,
+    balance: "rs=-0.03:gs=-0.01:bs=0.05:rm=0.02:rh=0.06:gh=0.02:bh=-0.04",
+    curves: "m='0/0 0.18/0.12 0.5/0.52 0.82/0.90 1/1'",
+    poster: 0,
+    edgeLow: 0.08,
+    edgeHigh: 0.24,
+    ink: 0.08,
+    localContrast: 0.35,
+    fineSharp: 1.15,
+    cas: 0.6,
+    sharpness: 0.82,
+    depth3d: 0.86,
+    cgi: true,
+  },
   "cizgi-sinema": {
-    hqdn3d: "3.2:2.4:4.5:3.6",
-    smartblur: "lr=1.1:ls=-0.35:lt=-3.5:cr=0.9:cs=-0.25",
+    bilateral: "sigmaS=1.8:sigmaR=0.04:planes=7",
+    hqdn3d: "1.2:1.2:2:2",
     sat: 1.28,
     contrast: 1.12,
     brightness: 0.03,
     balance: "rs=0.04:gs=0.01:bs=-0.03:rm=0.02:bm=-0.02",
-    poster: 28,
+    curves: "m='0/0 0.22/0.18 0.5/0.51 0.8/0.86 1/1'",
+    poster: 0,
     edgeLow: 0.05,
     edgeHigh: 0.18,
-    ink: 0.42,
-    unsharp: "5:5:0.65:3:3:0.0",
+    ink: 0.34,
+    localContrast: 0.28,
+    fineSharp: 1.05,
+    cas: 0.52,
+    sharpness: 0.7,
+    depth3d: 0.52,
+    cgi: false,
   },
   ghibli: {
-    hqdn3d: "4.0:3.0:5.5:4.2",
-    smartblur: "lr=1.4:ls=-0.2:lt=-3.0:cr=1.1:cs=-0.15",
+    bilateral: "sigmaS=2.2:sigmaR=0.045:planes=7",
+    hqdn3d: "1.3:1.3:2.2:2.2",
     sat: 0.98,
-    contrast: 0.98,
-    brightness: 0.05,
-    balance: "rs=0.08:gs=0.03:bs=-0.06:rh=0.04:bh=-0.03",
-    poster: 22,
+    contrast: 1.02,
+    brightness: 0.04,
+    balance: "rs=0.07:gs=0.03:bs=-0.05:rh=0.04:bh=-0.03",
+    curves: "m='0/0.02 0.25/0.24 0.55/0.56 0.85/0.88 1/1'",
+    poster: 0,
     edgeLow: 0.07,
     edgeHigh: 0.22,
-    ink: 0.26,
-    unsharp: "5:5:0.35:3:3:0.0",
+    ink: 0.2,
+    localContrast: 0.22,
+    fineSharp: 0.88,
+    cas: 0.42,
+    sharpness: 0.52,
+    depth3d: 0.4,
+    cgi: false,
   },
   shinkai: {
-    hqdn3d: "2.8:2.0:4.0:3.2",
-    smartblur: "lr=0.9:ls=-0.4:lt=-3.8:cr=0.8:cs=-0.28",
+    bilateral: "sigmaS=1.7:sigmaR=0.038:planes=7",
+    hqdn3d: "1.2:1.2:2:2",
     sat: 1.42,
     contrast: 1.18,
     brightness: 0.04,
     balance: "rs=0.02:bs=0.05:rh=0.03:bh=0.06",
-    poster: 26,
+    curves: "m='0/0 0.2/0.15 0.5/0.52 0.82/0.90 1/1'",
+    poster: 0,
     edgeLow: 0.05,
     edgeHigh: 0.16,
-    ink: 0.38,
-    unsharp: "5:5:0.75:3:3:0.0",
+    ink: 0.3,
+    localContrast: 0.3,
+    fineSharp: 1.08,
+    cas: 0.55,
+    sharpness: 0.74,
+    depth3d: 0.58,
+    cgi: false,
   },
   modern: {
-    hqdn3d: "2.6:2.0:3.8:3.0",
-    smartblur: "lr=0.85:ls=-0.45:lt=-4.0:cr=0.7:cs=-0.3",
+    bilateral: "sigmaS=1.6:sigmaR=0.036:planes=7",
+    hqdn3d: "1.2:1.2:2:2",
     sat: 1.34,
     contrast: 1.16,
     brightness: 0.03,
     balance: "rs=0.03:bm=-0.02",
-    poster: 32,
+    curves: "m='0/0 0.2/0.16 0.5/0.51 0.82/0.88 1/1'",
+    poster: 0,
     edgeLow: 0.04,
     edgeHigh: 0.14,
-    ink: 0.5,
-    unsharp: "5:5:0.7:3:3:0.0",
+    ink: 0.4,
+    localContrast: 0.28,
+    fineSharp: 1.1,
+    cas: 0.54,
+    sharpness: 0.72,
+    depth3d: 0.5,
+    cgi: false,
   },
   suluboya: {
-    hqdn3d: "4.5:3.4:6.0:4.8",
-    smartblur: "lr=1.6:ls=-0.12:lt=-2.6:cr=1.2:cs=-0.1",
-    sat: 1.08,
-    contrast: 0.94,
-    brightness: 0.06,
-    balance: "rs=0.06:gs=0.02:bs=-0.04:rh=0.03",
-    poster: 20,
+    bilateral: "sigmaS=2.4:sigmaR=0.05:planes=7",
+    hqdn3d: "1.4:1.4:2.4:2.4",
+    sat: 1.1,
+    contrast: 0.98,
+    brightness: 0.05,
+    balance: "rs=0.05:gs=0.02:bs=-0.03:rh=0.03",
+    curves: "m='0/0.02 0.28/0.27 0.58/0.58 0.86/0.88 1/1'",
+    poster: 0,
     edgeLow: 0.08,
     edgeHigh: 0.26,
-    ink: 0.2,
-    unsharp: "3:3:0.28:3:3:0.0",
+    ink: 0.16,
+    localContrast: 0.2,
+    fineSharp: 0.82,
+    cas: 0.38,
+    sharpness: 0.46,
+    depth3d: 0.36,
+    cgi: false,
   },
   cyberpunk: {
-    hqdn3d: "2.4:1.8:3.6:2.8",
-    smartblur: "lr=0.8:ls=-0.5:lt=-4.2:cr=0.7:cs=-0.32",
+    bilateral: "sigmaS=1.6:sigmaR=0.036:planes=7",
+    hqdn3d: "1.2:1.2:2:2",
     sat: 1.5,
     contrast: 1.28,
     brightness: 0.02,
     balance: "rs=0.06:bs=0.1:rm=0.08:bm=0.12:bh=0.08",
-    poster: 36,
+    curves: "m='0/0 0.18/0.12 0.5/0.52 0.84/0.92 1/1'",
+    poster: 0,
     edgeLow: 0.04,
     edgeHigh: 0.13,
-    ink: 0.55,
-    unsharp: "5:5:0.72:3:3:0.0",
+    ink: 0.44,
+    localContrast: 0.32,
+    fineSharp: 1.12,
+    cas: 0.58,
+    sharpness: 0.76,
+    depth3d: 0.62,
+    cgi: false,
   },
   klasik: {
-    hqdn3d: "3.0:2.2:4.2:3.4",
-    smartblur: "lr=1.0:ls=-0.38:lt=-3.6:cr=0.85:cs=-0.26",
+    bilateral: "sigmaS=1.8:sigmaR=0.04:planes=7",
+    hqdn3d: "1.2:1.2:2:2",
     sat: 1.22,
     contrast: 1.14,
     brightness: 0.03,
     balance: "rs=0.03:bs=-0.02",
-    poster: 30,
+    curves: "m='0/0 0.22/0.18 0.5/0.51 0.8/0.86 1/1'",
+    poster: 0,
     edgeLow: 0.05,
     edgeHigh: 0.16,
-    ink: 0.46,
-    unsharp: "5:5:0.55:3:3:0.0",
+    ink: 0.36,
+    localContrast: 0.26,
+    fineSharp: 1.0,
+    cas: 0.5,
+    sharpness: 0.64,
+    depth3d: 0.46,
+    cgi: false,
   },
   manga: {
-    hqdn3d: "2.8:2.2:4.0:3.2",
-    smartblur: "lr=0.9:ls=-0.42:lt=-3.8:cr=0.7:cs=-0.28",
+    bilateral: "sigmaS=1.5:sigmaR=0.034:planes=7",
+    hqdn3d: "1.2:1.2:2:2",
     sat: 0.0,
     contrast: 1.36,
     brightness: 0.03,
     balance: "",
-    poster: 40,
+    curves: "m='0/0 0.16/0.1 0.5/0.5 0.84/0.92 1/1'",
+    poster: 0,
     edgeLow: 0.03,
     edgeHigh: 0.12,
-    ink: 0.62,
-    unsharp: "5:5:0.6:3:3:0.0",
+    ink: 0.52,
+    localContrast: 0.24,
+    fineSharp: 1.08,
+    cas: 0.56,
+    sharpness: 0.7,
+    depth3d: 0.34,
+    cgi: false,
   },
   shonen: {
-    hqdn3d: "2.6:2.0:3.8:3.0",
-    smartblur: "lr=0.85:ls=-0.45:lt=-4.0:cr=0.7:cs=-0.3",
+    bilateral: "sigmaS=1.6:sigmaR=0.036:planes=7",
+    hqdn3d: "1.2:1.2:2:2",
     sat: 1.5,
     contrast: 1.22,
     brightness: 0.04,
     balance: "rs=0.05:gs=0.01:bs=-0.03",
-    poster: 34,
+    curves: "m='0/0 0.2/0.16 0.5/0.52 0.82/0.90 1/1'",
+    poster: 0,
     edgeLow: 0.04,
     edgeHigh: 0.14,
-    ink: 0.52,
-    unsharp: "5:5:0.68:3:3:0.0",
+    ink: 0.42,
+    localContrast: 0.28,
+    fineSharp: 1.08,
+    cas: 0.54,
+    sharpness: 0.7,
+    depth3d: 0.5,
+    cgi: false,
   },
 };
 
@@ -207,6 +282,11 @@ function ffmpegInfo() {
       bilateral: hasFilter("bilateral"),
       edgedetect: hasFilter("edgedetect"),
       unsharp: hasFilter("unsharp"),
+      cas: hasFilter("cas"),
+      curves: hasFilter("curves"),
+      colorbalance: hasFilter("colorbalance"),
+      eq: hasFilter("eq"),
+      scale: hasFilter("scale"),
       lutrgb: hasFilter("lutrgb"),
     },
   };
@@ -218,7 +298,7 @@ function ensureJobRoot() {
 
 function normalizeStyle(value) {
   const key = STYLE_ALIASES[String(value || "").trim()];
-  return key || "cizgi-sinema";
+  return key || "3d-sinema";
 }
 
 function normalizeQuality(value) {
@@ -240,9 +320,10 @@ function safeBaseName(filename) {
   return trimmed.slice(0, 60);
 }
 
-function outputName(filename) {
+function outputName(filename, styleId) {
   const base = safeBaseName(filename).replace(/\.[^.]+$/, "") || "video";
-  return `${base}-cizgi-sinema-hd.mp4`;
+  const tag = styleId || "3d-sinema";
+  return `${base}-${tag}-hd.mp4`;
 }
 
 function parseHms(value) {
@@ -282,33 +363,40 @@ function scaleFilter(quality) {
 }
 
 function buildFiltergraph(styleId, quality, settings) {
-  const look = STYLE_LOOKS[styleId] || STYLE_LOOKS["cizgi-sinema"];
+  const look = STYLE_LOOKS[styleId] || STYLE_LOOKS["3d-sinema"];
   const sat = clampNumber(settings && settings.saturation, 0, 2.5, look.sat);
   const contrast = clampNumber(settings && settings.contrast, 0.4, 2, look.contrast);
   const brightness = clampNumber(settings && settings.brightness, 0.4, 1.8, 1) - 1 + look.brightness;
-  const line = clampNumber(settings && settings.lineStrength, 0, 2, 0.85);
-  const ink = Math.min(0.75, Math.max(0.08, look.ink * (0.55 + line * 0.5)));
+  const line = clampNumber(settings && settings.lineStrength, 0, 2, look.cgi ? 0.16 : 0.85);
+  const sharpness = clampNumber(settings && settings.sharpness, 0, 1.5, look.sharpness);
+  const depth3d = clampNumber(settings && settings.depth3d, 0, 1.5, look.depth3d);
+  const ink = look.cgi
+    ? Math.min(0.16, Math.max(0.02, look.ink * (0.4 + line * 0.4)))
+    : Math.min(0.62, Math.max(0.08, look.ink * (0.55 + line * 0.5)));
+  const localAmt = Math.min(0.7, Math.max(0.12, look.localContrast * (0.55 + depth3d * 0.55)));
+  const fineAmt = Math.min(1.6, Math.max(0.45, look.fineSharp * (0.55 + sharpness * 0.55)));
+  const casAmt = Math.min(1, Math.max(0.2, look.cas * (0.5 + sharpness * 0.55)));
   const parts = [scaleFilter(quality)];
-  if (hasFilter("hqdn3d")) parts.push(`hqdn3d=${look.hqdn3d}`);
-  if (hasFilter("smartblur")) parts.push(`smartblur=${look.smartblur}`);
-  else if (hasFilter("bilateral")) parts.push("bilateral=sigmaS=4:sigmaR=0.08");
+  if (hasFilter("bilateral")) parts.push(`bilateral=${look.bilateral}`);
+  else if (hasFilter("hqdn3d")) parts.push(`hqdn3d=${look.hqdn3d}`);
   parts.push("format=rgb24");
   parts.push(`eq=saturation=${sat.toFixed(3)}:contrast=${contrast.toFixed(3)}:brightness=${brightness.toFixed(3)}`);
   if (look.balance && hasFilter("colorbalance")) parts.push(`colorbalance=${look.balance}`);
-  if (hasFilter("lutrgb")) {
-    const step = look.poster;
-    parts.push(`lutrgb=r='floor(val/${step})*${step}':g='floor(val/${step})*${step}':b='floor(val/${step})*${step}'`);
+  if (look.curves && hasFilter("curves")) parts.push(`curves=${look.curves}`);
+  if (hasFilter("unsharp")) {
+    parts.push(`unsharp=13:13:${localAmt.toFixed(3)}:5:5:0.0`);
+    parts.push(`unsharp=5:5:${fineAmt.toFixed(3)}:5:5:0.35`);
   }
-  if (hasFilter("unsharp")) parts.push(`unsharp=${look.unsharp}`);
+  if (hasFilter("cas")) parts.push(`cas=${casAmt.toFixed(3)}`);
   parts.push("format=yuv420p");
   const base = parts.join(",");
-  if (!hasFilter("edgedetect") || !hasFilter("blend")) {
+  if (look.cgi || !hasFilter("edgedetect") || !hasFilter("blend") || ink < 0.1) {
     return `[0:v]${base}[vout]`;
   }
   return [
     `[0:v]${base},split[base][edgein]`,
     `[edgein]edgedetect=mode=colormix:low=${look.edgeLow}:high=${look.edgeHigh},negate,format=yuv420p[edges]`,
-    `[base][edges]blend=all_mode=multiply:all_opacity=${ink.toFixed(3)},unsharp=3:3:0.4,format=yuv420p[vout]`,
+    `[base][edges]blend=all_mode=multiply:all_opacity=${ink.toFixed(3)},format=yuv420p[vout]`,
   ].join(";");
 }
 
@@ -444,7 +532,7 @@ async function runJob(job) {
     "-preset",
     "veryfast",
     "-crf",
-    "22",
+    "18",
     "-threads",
     "2",
     "-movflags",
@@ -510,7 +598,7 @@ function createJob({ file, style, quality, settings }) {
     dir,
     inputPath,
     outputPath: path.join(dir, "output.mp4"),
-    outputFilename: outputName(file.originalname || "video.mp4"),
+    outputFilename: outputName(file.originalname || "video.mp4", normalizeStyle(style)),
     originalName: file.originalname || "video.mp4",
     style: normalizeStyle(style),
     quality: normalizeQuality(quality),

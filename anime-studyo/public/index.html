@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#7c5cff">
-  <meta name="description" content="AnimeStüdyo — ömür boyu ücretsiz Video ve Fotoğraf → HD Çizgi Sinema dönüştürücü. Varsayılan yol donmayan sunucu HD MP4 dönüşümüdür.">
+  <meta name="description" content="AnimeStüdyo — ömür boyu ücretsiz Video ve Fotoğraf → 3D Sinema HD dönüştürücü. Varsayılan yol donmayan sunucu HD MP4 dönüşümüdür.">
   <title>AnimeStüdyo</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -18,7 +18,7 @@
       <img src="/favicon.svg" alt="" width="40" height="40">
       <div>
         <strong>AnimeStüdyo</strong>
-        <span>Video → HD Çizgi Sinema</span>
+        <span>Video → 3D Sinema HD</span>
       </div>
     </div>
     <div class="top-actions">
@@ -43,8 +43,8 @@
     </p>
 
     <section id="view-donustur" class="view active">
-      <h1>Video ve fotoğraf → HD çizgi sinema</h1>
-      <p class="lead">Yerel dosyanızı bırakın veya örnek sahneyle Çizgi Sinema HD stilini hemen deneyin.</p>
+      <h1>Video ve fotoğraf → 3D Sinema HD</h1>
+      <p class="lead">Yerel dosyanızı bırakın veya örnek sahneyle 3D Sinema HD stilini hemen deneyin.</p>
 
       <div class="studio">
         <div class="stage-col">
@@ -61,7 +61,7 @@
           <div id="preview-wrap" class="preview-wrap" hidden>
             <div class="compare" id="compare">
               <canvas id="original-canvas" aria-label="Orijinal önizleme"></canvas>
-              <canvas id="anime-canvas" aria-label="Çizgi sinema önizleme"></canvas>
+              <canvas id="anime-canvas" aria-label="3D sinema önizleme"></canvas>
               <div id="compare-handle" class="compare-handle" aria-hidden="true"></div>
             </div>
             <label class="compare-label" for="compare-slider">Önce / Sonra</label>
@@ -76,9 +76,10 @@
         </div>
 
         <div class="controls-col">
-          <h2>HD çizgi sinema stilleri</h2>
+          <h2>HD sinema stilleri</h2>
           <div class="styles" id="style-grid">
-            <button type="button" class="style-btn active" data-style="cizgi-sinema">Çizgi Sinema HD</button>
+            <button type="button" class="style-btn active" data-style="3d-sinema">3D Sinema HD</button>
+            <button type="button" class="style-btn" data-style="cizgi-sinema">Çizgi Sinema HD</button>
             <button type="button" class="style-btn" data-style="ghibli">Studio Ghibli</button>
             <button type="button" class="style-btn" data-style="shinkai">Makoto Shinkai</button>
             <button type="button" class="style-btn" data-style="modern">Modern Anime</button>
@@ -94,23 +95,29 @@
                 <option value="original">Orijinal Boyut</option>
               </select>
             </label>
-            <label>Çizgi Gücü / Mürekkep <span id="val-line">0.78</span>
-              <input id="lineStrength" type="range" min="0" max="2" step="0.01" value="0.78">
+            <label>Çizgi Gücü / Mürekkep <span id="val-line">0.16</span>
+              <input id="lineStrength" type="range" min="0" max="2" step="0.01" value="0.16">
             </label>
             <label>Renk Doygunluğu <span id="val-sat">1.28</span>
               <input id="saturation" type="range" min="0" max="2.5" step="0.01" value="1.28">
             </label>
-            <label>Yumuşatma <span id="val-smooth">0.74</span>
-              <input id="smoothing" type="range" min="0" max="1" step="0.01" value="0.74">
+            <label>Yumuşatma <span id="val-smooth">0.18</span>
+              <input id="smoothing" type="range" min="0" max="1" step="0.01" value="0.18">
             </label>
-            <label>Cel Ton Sayısı <span id="val-cel">7</span>
-              <input id="celLevels" type="range" min="2" max="12" step="1" value="7">
+            <label>Netlik (Keskinlik) <span id="val-sharp">0.82</span>
+              <input id="sharpness" type="range" min="0" max="1.5" step="0.01" value="0.82">
             </label>
-            <label>Parlaklık <span id="val-bright">1.05</span>
-              <input id="brightness" type="range" min="0.4" max="1.8" step="0.01" value="1.05">
+            <label>3D Derinlik / Işık <span id="val-depth">0.86</span>
+              <input id="depth3d" type="range" min="0" max="1.5" step="0.01" value="0.86">
             </label>
-            <label>Kontrast <span id="val-contrast">1.12</span>
-              <input id="contrast" type="range" min="0.4" max="2" step="0.01" value="1.12">
+            <label>Cel Ton Sayısı <span id="val-cel">12</span>
+              <input id="celLevels" type="range" min="2" max="12" step="1" value="12">
+            </label>
+            <label>Parlaklık <span id="val-bright">1.04</span>
+              <input id="brightness" type="range" min="0.4" max="1.8" step="0.01" value="1.04">
+            </label>
+            <label>Kontrast <span id="val-contrast">1.10</span>
+              <input id="contrast" type="range" min="0.4" max="2" step="0.01" value="1.10">
             </label>
           </div>
 
@@ -169,12 +176,12 @@
 
     <section id="view-masaustu" class="view">
       <h1>PC yapay zeka dönüştürücüsü</h1>
-      <p class="lead">Gerçek, indirilebilir masaüstü araç. Çizgi Sinema HD, hızlı OpenCV ve AnimeGANv2 ONNX yapay zeka modları içerir. GPU varsa CUDA, DirectML veya CoreML otomatik seçilir.</p>
+      <p class="lead">Gerçek, indirilebilir masaüstü araç. 3D Sinema HD, Çizgi Sinema HD, hızlı OpenCV ve AnimeGANv2 ONNX yapay zeka modları içerir. GPU varsa CUDA, DirectML veya CoreML otomatik seçilir.</p>
       <a class="btn accent" href="/api/download-desktop-converter">animestudyo-masaustu.zip indir</a>
       <ol class="steps">
         <li>ZIP’i açın.</li>
         <li>Windows’ta <code>animestudyo_baslat.bat</code>, macOS/Linux’ta <code>animestudyo_baslat.sh</code> çalıştırın.</li>
-        <li>Çizgi Sinema HD, Hızlı Anime veya Gerçek Yapay Zeka (hayao / shinkai / paprika) seçin.</li>
+        <li>3D Sinema HD, Çizgi Sinema HD, Hızlı Anime veya Gerçek Yapay Zeka (hayao / shinkai / paprika) seçin.</li>
         <li>Kalite için <code>--kalite hd</code> (720p) veya <code>--kalite fullhd</code> (1080p) kullanın.</li>
       </ol>
       <p>Ayrıntılar için paketteki <code>BENI_OKU.txt</code> dosyasına bakın. İlk yapay zeka çalıştırmasında açık kaynak AnimeGANv2 ONNX ağırlıkları indirilir. Orijinal ses ffmpeg ile korunur.</p>
@@ -187,8 +194,9 @@
           <h2>Dönüştürme</h2>
           <ul>
             <li>Dosya seçin veya <strong>Örnek Video ile Dene</strong> düğmesine basın.</li>
-            <li>Varsayılan stil <strong>Çizgi Sinema HD</strong>’dir; Ghibli, Shinkai, Modern Anime, Suluboya ve Cyberpunk da hazırdır.</li>
-            <li>Önce / Sonra kaydırıcısıyla orijinal ile HD çizgi sinema karesini canlı karşılaştırın. Önizleme uzun kenarda en fazla 720 pikseldir.</li>
+            <li>Varsayılan stil <strong>3D Sinema HD</strong>’dir; Çizgi Sinema HD, Ghibli, Shinkai, Modern Anime, Suluboya ve Cyberpunk da hazırdır.</li>
+            <li>Netlik ve 3D Derinlik / Işık kaydırıcılarıyla keskinliği ve CGI hacmini ayarlayın.</li>
+            <li>Önce / Sonra kaydırıcısıyla orijinal ile HD kareyi canlı karşılaştırın. Önizleme masaüstünde 960, mobilde 720 piksele kadardır.</li>
             <li>Çözünürlük olarak HD 720p, Full HD 1080p veya orijinal boyutu seçin. Oran korunur, görüntü gerilmez.</li>
             <li>Varsayılan <strong>Dönüştür</strong> yolu Hızlı Sunucu HD MP4’tür. İsterseniz Tarayıcıda Dönüştür (Çevrimdışı) seçeneğini kullanın.</li>
           </ul>
@@ -204,7 +212,7 @@
         <article>
           <h2>Masaüstü yapay zeka</h2>
           <ul>
-            <li><code>--mod cizgi-sinema</code> kenar koruyan yumuşatma, cel gölgeleme, DoG mürekkep ve HD keskinleştirme uygular.</li>
+            <li><code>--mod 3d-sinema</code> keskin 3D yerel kontrast, hafif speküler ışık ve HD unsharp uygular. <code>--mod cizgi-sinema</code> çizgi sinema görünümü verir.</li>
             <li>Yapay zeka modu AnimeGANv2 ile hayao, shinkai veya paprika görünümü üretir; GPU sağlayıcısı otomatik seçilir.</li>
             <li>ffmpeg yoksa araç Türkçe uyarı verir ve kurulum adımlarını gösterir.</li>
           </ul>

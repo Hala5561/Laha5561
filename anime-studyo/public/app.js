@@ -36,11 +36,13 @@ const hudPct = document.getElementById("hud-pct");
 const hudTime = document.getElementById("hud-time");
 const previewFps = document.getElementById("preview-fps");
 
-const SETTINGS_KEYS = ["lineStrength", "saturation", "smoothing", "celLevels", "brightness", "contrast"];
+const SETTINGS_KEYS = ["lineStrength", "saturation", "smoothing", "sharpness", "depth3d", "celLevels", "brightness", "contrast"];
 const VALUE_IDS = {
   lineStrength: "val-line",
   saturation: "val-sat",
   smoothing: "val-smooth",
+  sharpness: "val-sharp",
+  depth3d: "val-depth",
   celLevels: "val-cel",
   brightness: "val-bright",
   contrast: "val-contrast",
@@ -51,7 +53,7 @@ const engine = new AnimeEngine(animeCanvas);
 const originalCtx = originalCanvas.getContext("2d", { alpha: false, desynchronized: true });
 const demoCtx = demoCanvas.getContext("2d", { alpha: false });
 
-let currentStyle = ANIME_DEFAULT_STYLE || "cizgi-sinema";
+let currentStyle = ANIME_DEFAULT_STYLE || "3d-sinema";
 let sourceKind = null;
 let objectUrl = null;
 let currentFile = null;
@@ -350,7 +352,7 @@ function startLoop() {
   pngBtn.disabled = false;
   saveHistoryBtn.disabled = false;
   enginePill.textContent = engine.hardwareAccelerated
-    ? `Motor: ${engine.backendLabel} · hafif Çizgi Sinema HD hattı`
+    ? `Motor: ${engine.backendLabel} · keskin 3D Sinema HD hattı`
     : "Motor: hafif CPU yedek hattı";
   renderFrame();
   scheduleLoop();
@@ -376,7 +378,7 @@ function startDemo() {
   demoRunning = true;
   demoStart = performance.now();
   lastMeta = { filename: "ornek-sahne.webm", duration: 6, width: 1280, height: 720 };
-  statusLine.textContent = "Örnek sahne hazır. Çizgi Sinema HD ve Önce / Sonra kaydırıcısını deneyin.";
+  statusLine.textContent = "Örnek sahne hazır. 3D Sinema HD ve Önce / Sonra kaydırıcısını deneyin.";
   startLoop();
 }
 
@@ -642,7 +644,7 @@ async function convertOnServer() {
     updateHud();
     if (job.status === "done") {
       const downloadUrl = job.downloadUrl || `/api/convert-jobs/${jobId}/download`;
-      showResult(downloadUrl, job.filename || "animestudyo-cizgi-sinema-hd.mp4", `${downloadUrl}?inline=1`);
+      showResult(downloadUrl, job.filename || "animestudyo-3d-sinema-hd.mp4", `${downloadUrl}?inline=1`);
       setProgress(1, "Tamamlandı");
       statusLine.textContent = `Dönüştürme tamamlandı. HD MP4 hazır (${job.filename || "video"}).`;
       return;
@@ -781,7 +783,7 @@ async function convertFull() {
   updateHud();
   statusLine.textContent = selectedMode() === "server"
     ? "Hızlı Sunucu HD MP4 dönüştürmesi başladı…"
-    : "Tarayıcıda HD Çizgi Sinema dönüştürmesi başladı…";
+    : "Tarayıcıda HD 3D Sinema dönüştürmesi başladı…";
 
   try {
     if (selectedMode() === "server" && sourceKind === "video") {
@@ -873,7 +875,7 @@ function styleIdFromSaved(value) {
   return (
     Object.keys(ANIME_STYLES).find((key) => ANIME_STYLES[key].name === value || key === value) ||
     ANIME_DEFAULT_STYLE ||
-    "cizgi-sinema"
+    "3d-sinema"
   );
 }
 
@@ -1013,7 +1015,7 @@ if ("serviceWorker" in navigator) {
 }
 
 initTheme();
-applyStyle(ANIME_DEFAULT_STYLE || "cizgi-sinema");
+applyStyle(ANIME_DEFAULT_STYLE || "3d-sinema");
 setCompare(50);
 refreshHealth();
 refreshPresets();

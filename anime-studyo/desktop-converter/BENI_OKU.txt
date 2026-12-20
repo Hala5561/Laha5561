@@ -1,19 +1,23 @@
 AnimeStüdyo — Masaüstü AI Dönüştürücü
 ====================================
 
-Bu paket, bilgisayarınızda video ve fotoğrafları HD çizgi sinema / anime
+Bu paket, bilgisayarınızda video ve fotoğrafları keskin 3D sinema / anime
 görünümüne çeviren bağımsız bir Python 3 aracıdır. Windows, macOS ve Linux
 üzerinde çalışır.
 
-Üç mod vardır:
-  1) Çizgi Sinema HD  (--mod cizgi-sinema)
-     Kenar koruyan bilateral yumuşatma, yumuşak cel gölgeleme, DoG/Sobel
-     mürekkep çizgileri ve HD keskinleştirme. Varsayılan hızlı sinema modudur.
+Dört mod vardır:
+  1) 3D Sinema HD  (--mod 3d-sinema)
+     Hafif kenar koruyan yumuşatma, 3D yerel kontrast kabartması, speküler
+     ışık ve HD unsharp. Varsayılan keskin CGI sinema modudur.
 
-  2) Hızlı Anime Modu  (--mode fast)
+  2) Çizgi Sinema HD  (--mod cizgi-sinema)
+     Hafif bilateral yumuşatma, yumuşak cel gölgeleme, DoG/Sobel
+     mürekkep çizgileri ve HD keskinleştirme.
+
+  3) Hızlı Anime Modu  (--mode fast)
      OpenCV ile kenar koruyan yumuşatma, renk kuantlama ve mürekkep çizgileri.
 
-  3) Gerçek Yapay Zeka Modu (AnimeGANv2 ONNX)
+  4) Gerçek Yapay Zeka Modu (AnimeGANv2 ONNX)
      --mode ai ile hayao, shinkai veya paprika stillerinden birini seçin.
      İlk çalıştırmada açık kaynak AnimeGANv2 ONNX ağırlıkları indirilir.
      GPU varsa sırasıyla CUDA, DirectML, CoreML denenir; yoksa çok iş
@@ -29,8 +33,9 @@ macOS/Linux:
 Komut satırı
 ------------
   python3 anime_cevirici.py
+  python3 anime_cevirici.py --input tatil.mp4 --mod 3d-sinema --kalite hd
   python3 anime_cevirici.py --input tatil.mp4 --mod cizgi-sinema --kalite hd
-  python3 anime_cevirici.py --input tatil.mp4 --mod cizgi-sinema --kalite fullhd
+  python3 anime_cevirici.py --input tatil.mp4 --mod 3d-sinema --kalite fullhd
   python3 anime_cevirici.py --input tatil.mp4 --mode ai --style hayao --kalite hd
   python3 anime_cevirici.py --input kare.jpg --mode ai --style shinkai --output anime.png
   python3 anime_cevirici.py --input klip.mp4 --mode fast --fps 24 --width 1280
@@ -39,8 +44,8 @@ Seçenekler
 ----------
   --input     Kaynak video veya fotoğraf
   --output    Çıktı dosyası (verilmezse cikti/ klasörüne yazılır)
-  --mode      cizgi-sinema, fast veya ai
-  --mod       --mode ile aynı; cizgi-sinema için önerilir
+  --mode      3d-sinema, cizgi-sinema, fast veya ai
+  --mod       --mode ile aynı; 3d-sinema varsayılandır
   --kalite    hd (1280×720) veya fullhd (1920×1080); oran korunur
   --style     hayao, shinkai veya paprika (yalnızca ai)
   --fps       Çıktı kare hızı

@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
 const ffmpegPath = require("ffmpeg-static");
+const convert = require("../server/convert");
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -66,13 +67,18 @@ async function pollJob(base, jobId, timeoutMs = 60_000) {
   throw new Error("job poll timed out");
 }
 
-test("ffmpeg-static Çizgi Sinema pipeline and convert API", async (t) => {
+test("ffmpeg-static 3D Sinema HD pipeline and convert API", async (t) => {
   assert.ok(ffmpegPath, "ffmpeg-static binary missing");
   const filters = run(ffmpegPath, ["-hide_banner", "-filters"]);
   const filterText = `${filters.stdout}\n${filters.stderr}`;
-  for (const name of ["hqdn3d", "smartblur", "edgedetect", "unsharp", "lutrgb", "eq", "blend"]) {
+  for (const name of ["bilateral", "unsharp", "cas", "curves", "colorbalance", "eq", "scale", "edgedetect", "blend"]) {
     assert.match(filterText, new RegExp(`\\b${name}\\b`));
   }
+  const info = convert.ffmpegInfo();
+  assert.equal(info.available, true);
+  assert.equal(info.filters.bilateral, true);
+  assert.equal(info.filters.cas, true);
+  assert.equal(info.filters.unsharp, true);
 
   const work = await mkdtemp(path.join(tmpdir(), "anime-convert-"));
   const withAudio = path.join(work, "with-audio.mp4");
@@ -109,12 +115,21 @@ test("ffmpeg-static Çizgi Sinema pipeline and convert API", async (t) => {
     silent,
   ]);
 
-  const graph =
-    "[0:v]scale=-2:720:flags=lanczos,scale=trunc(iw/2)*2:trunc(ih/2)*2,hqdn3d=3.2:2.4:4.5:3.6,smartblur=lr=1.1:ls=-0.35:lt=-3.5:cr=0.9:cs=-0.25,format=rgb24,eq=saturation=1.28:contrast=1.12:brightness=0.03,lutrgb=r='floor(val/28)*28':g='floor(val/28)*28':b='floor(val/28)*28',unsharp=5:5:0.65:3:3:0.0,format=yuv420p,split[base][edgein];[edgein]edgedetect=mode=colormix:low=0.05:high=0.18,negate,format=yuv420p[edges];[base][edges]blend=all_mode=multiply:all_opacity=0.42,unsharp=3:3:0.4,format=yuv420p[vout]";
+  const graph3d = convert.buildFiltergraph("3d-sinema", "720p", { sharpness: 0.82, depth3d: 0.86 });
+  const graphCizgi = convert.buildFiltergraph("cizgi-sinema", "720p", { sharpness: 0.7, depth3d: 0.52 });
+  assert.match(graph3d, /scale=-2:720:flags=lanczos/);
+  assert.match(graph3d, /bilateral=/);
+  assert.match(graph3d, /unsharp=13:13:/);
+  assert.match(graph3d, /cas=/);
+  assert.doesNotMatch(graph3d, /smartblur=/);
+  assert.doesNotMatch(graph3d, /hqdn3d=3\./);
+  assert.match(graphCizgi, /bilateral=/);
+  assert.doesNotMatch(graphCizgi, /smartblur=/);
 
-  for (const [input, output] of [
-    [withAudio, path.join(work, "out-audio.mp4")],
-    [silent, path.join(work, "out-silent.mp4")],
+  for (const [input, output, graph] of [
+    [withAudio, path.join(work, "out-audio.mp4"), graph3d],
+    [silent, path.join(work, "out-silent.mp4"), graph3d],
+    [withAudio, path.join(work, "out-cizgi.mp4"), graphCizgi],
   ]) {
     const started = Date.now();
     run(ffmpegPath, [
@@ -134,7 +149,7 @@ test("ffmpeg-static Çizgi Sinema pipeline and convert API", async (t) => {
       "-preset",
       "veryfast",
       "-crf",
-      "22",
+      "18",
       "-threads",
       "2",
       "-movflags",
@@ -170,8 +185,9 @@ test("ffmpeg-static Çizgi Sinema pipeline and convert API", async (t) => {
 
   const form = new FormData();
   form.append("video", new Blob([await (await import("node:fs/promises")).readFile(withAudio)]), "ornek.mp4");
-  form.append("style", "cizgi-sinema");
+  form.append("style", "3d-sinema");
   form.append("quality", "720p");
+  form.append("settings", JSON.stringify({ sharpness: 0.9, depth3d: 0.95, saturation: 1.28, contrast: 1.1 }));
   const created = await fetch(`${base}/api/convert-video`, { method: "POST", body: form });
   assert.equal(created.status, 202);
   const { jobId } = await created.json();
@@ -186,7 +202,7 @@ test("ffmpeg-static Çizgi Sinema pipeline and convert API", async (t) => {
   const download = await fetch(`${base}${job.downloadUrl}`);
   assert.equal(download.status, 200);
   assert.match(download.headers.get("content-type") || "", /video\/mp4/);
-  assert.match(download.headers.get("content-disposition") || "", /cizgi-sinema-hd\.mp4/);
+  assert.match(download.headers.get("content-disposition") || "", /3d-sinema-hd\.mp4/);
   const bytes = Buffer.from(await download.arrayBuffer());
   assert.ok(bytes.length > 1000);
 
