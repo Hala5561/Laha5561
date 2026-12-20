@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f4c81">
+  <meta name="description" content="KonumTakip — kendi araçlarınız ve rıza veren aile telefonları için ücretsiz konum takibi.">
+  <title>KonumTakip</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip" href="#icerik">İçeriğe geç</a>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/favicon.svg" alt="" width="36" height="36">
+      <div>
+        <strong>KonumTakip</strong>
+        <span>Araç ve Telefon Takip</span>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="storage-pill" class="pill">Depolama kontrol ediliyor…</span>
+      <button type="button" id="install-btn" class="btn install-btn">📲 Uygulamayı Yükle</button>
+      <button type="button" id="theme-toggle" class="icon-btn" aria-label="Temayı değiştir">◐</button>
+      <button type="button" id="logout-btn" class="btn secondary hidden">Çıkış</button>
+    </div>
+  </header>
+
+  <nav class="nav hidden" id="app-nav" aria-label="Bölümler">
+    <button type="button" data-view="harita" class="active">🗺️ Harita</button>
+    <button type="button" data-view="cihazlar">🚘 Cihazlar</button>
+    <button type="button" data-view="bolgeler">🛡️ Bölgeler</button>
+    <button type="button" data-view="uyarilar">🔔 Uyarılar <span id="alert-count" class="count">0</span></button>
+    <button type="button" data-view="rehber">📘 Rehber</button>
+  </nav>
+
+  <main id="icerik">
+    <p class="honest-note">
+      KonumTakip ömür boyu ücretsizdir. Yalnızca <strong>kendi araçlarınız</strong> ve
+      <strong>açık rıza veren aile telefonları</strong> için kullanılır. Gizli takip yoktur;
+      paylaşım her zaman görünür bir onay ve durdurma düğmesiyle yapılır.
+    </p>
+
+    <section id="view-giris" class="view active">
+      <div class="auth-wrap">
+        <form id="auth-form" class="auth-card stack">
+          <h1 id="auth-title">Giriş yap</h1>
+          <p class="lead">Aile hesabınızla araç ve telefon konumlarını yönetin.</p>
+          <label for="username">Kullanıcı adı</label>
+          <input id="username" name="username" autocomplete="username" minlength="3" maxlength="32" required>
+          <label for="password">Şifre</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" minlength="6" required>
+          <p id="auth-error" class="error" role="alert"></p>
+          <button type="submit" class="btn" id="auth-submit">Giriş yap</button>
+          <button type="button" class="btn secondary" id="auth-switch">Hesap oluştur</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="view-harita" class="view">
+      <h1>Canlı harita</h1>
+      <p class="lead">Cihazlar birkaç saniyede bir yenilenir. Bir cihaz seçerek rota geçmişini görün.</p>
+      <div class="toolbar">
+        <select id="history-device" aria-label="Rota cihazı"></select>
+        <button type="button" class="chip history-range active" data-hours="1">1s</button>
+        <button type="button" class="chip history-range" data-hours="6">6s</button>
+        <button type="button" class="chip history-range" data-hours="24">24s</button>
+        <button type="button" class="chip history-range" data-hours="168">7g</button>
+        <button type="button" class="btn" id="test-location-btn">🧪 Test Konumu Gönder</button>
+      </div>
+      <div class="layout">
+        <div id="map" role="application" aria-label="Konum haritası"></div>
+        <aside class="panel card">
+          <h2>Rota özeti</h2>
+          <p id="route-summary" class="muted">Henüz rota yok.</p>
+          <div id="map-device-list" class="cards"></div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="view-cihazlar" class="view">
+      <h1>Cihaz yönetimi</h1>
+      <form id="device-form" class="card stack">
+        <h2>Yeni araç veya telefon</h2>
+        <div class="row">
+          <div>
+            <label for="device-name">Ad</label>
+            <input id="device-name" maxlength="60" required placeholder="Aile arabası">
+          </div>
+          <div>
+            <label for="device-type">Tür</label>
+            <select id="device-type">
+              <option value="vehicle">Araç</option>
+              <option value="phone">Telefon</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <label for="device-plate">Plaka (isteğe bağlı)</label>
+            <input id="device-plate" maxlength="16" placeholder="34 ABC 123">
+          </div>
+          <div>
+            <label for="device-speed">Hız limiti km/s (isteğe bağlı)</label>
+            <input id="device-speed" type="number" min="5" max="240" placeholder="90">
+          </div>
+        </div>
+        <p id="device-error" class="error" role="alert"></p>
+        <button type="submit" class="btn">Cihaz ekle</button>
+      </form>
+      <div id="device-list" class="cards" style="margin-top:12px"></div>
+    </section>
+
+    <section id="view-bolgeler" class="view">
+      <h1>Güvenli bölgeler</h1>
+      <p class="lead">Daire şeklindeki bölgeler giriş ve çıkışta uyarı üretir.</p>
+      <form id="geofence-form" class="card stack">
+        <div class="row">
+          <div>
+            <label for="fence-name">Bölge adı</label>
+            <input id="fence-name" required placeholder="Ev">
+          </div>
+          <div>
+            <label for="fence-device">Cihaz</label>
+            <select id="fence-device">
+              <option value="">Tüm cihazlar</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <label for="fence-lat">Enlem</label>
+            <input id="fence-lat" type="number" step="0.000001" required value="41.0082">
+          </div>
+          <div>
+            <label for="fence-lng">Boylam</label>
+            <input id="fence-lng" type="number" step="0.000001" required value="28.9784">
+          </div>
+          <div>
+            <label for="fence-radius">Yarıçap (m)</label>
+            <input id="fence-radius" type="number" min="30" max="50000" required value="250">
+          </div>
+        </div>
+        <p id="fence-error" class="error" role="alert"></p>
+        <button type="submit" class="btn">Bölge ekle</button>
+      </form>
+      <div id="geofence-list" class="cards" style="margin-top:12px"></div>
+    </section>
+
+    <section id="view-uyarilar" class="view">
+      <div class="row" style="align-items:center;margin-bottom:10px">
+        <h1 style="margin:0">Uyarılar</h1>
+        <button type="button" class="btn secondary" id="read-all-btn">Tümünü okundu say</button>
+      </div>
+      <div id="alert-list" class="cards"></div>
+    </section>
+
+    <section id="view-rehber" class="view guide">
+      <h1>Kurulum rehberi</h1>
+      <article class="card">
+        <h2>1. Tarayıcıdan canlı paylaşım</h2>
+        <p>Cihaz kartındaki paylaşım bağlantısını, konumu paylaşacak kişinin kendi telefonunda açın. Kişi onay verdikten sonra ekranda her zaman <strong>Konum paylaşımı aktif — Paylaşımı Durdur</strong> bandı görünür.</p>
+      </article>
+      <article class="card" style="margin-top:10px">
+        <h2>2. OwnTracks (telefon, arka plan)</h2>
+        <ol>
+          <li>OwnTracks uygulamasını kurun ve HTTP modunu seçin.</li>
+          <li>URL olarak <code id="guide-owntracks">https://SUNUCU/api/ingest/PAYLASIM_ANAHTARI</code> girin.</li>
+          <li>Konum iznini “Her zaman” yapın. Paylaşım, telefon sahibinin bilgisiyle açılır.</li>
+        </ol>
+      </article>
+      <article class="card" style="margin-top:10px">
+        <h2>3. Traccar Client / OsmAnd (araç GPS veya telefon)</h2>
+        <ol>
+          <li>Traccar Client veya OsmAnd içinde sunucu adresini ayarlayın.</li>
+          <li>Adres: <code id="guide-osmand">https://SUNUCU/api/ingest/PAYLASIM_ANAHTARI?lat=%LAT&amp;lon=%LON&amp;speed=%SPEED&amp;bearing=%BEARING&amp;altitude=%ALTITUDE&amp;accuracy=%ACCURACY&amp;batt=%BATT&amp;timestamp=%TIME</code></li>
+          <li>Bu protokolde hız knot gelir; KonumTakip değeri km/s’ye çevirir.</li>
+        </ol>
+      </article>
+      <article class="card" style="margin-top:10px">
+        <h2>4. Standart JSON webhook</h2>
+        <p><code>POST /api/ingest/PAYLASIM_ANAHTARI</code> gövdesi:</p>
+        <p><code>{"lat":41.0082,"lng":28.9784,"speed":42,"battery":80,"accuracy":10}</code></p>
+      </article>
+    </section>
+  </main>
+
+  <script src="/vendor/leaflet/leaflet.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

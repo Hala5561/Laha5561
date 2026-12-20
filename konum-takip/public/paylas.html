@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f4c81">
+  <title>Konum paylaşımı · KonumTakip</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="share-banner" class="share-banner hidden">
+    <span>🟢 Konum paylaşımı aktif — Paylaşımı Durdur</span>
+    <button type="button" id="stop-share" class="btn secondary">Paylaşımı Durdur</button>
+  </div>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/favicon.svg" alt="" width="36" height="36">
+      <div>
+        <strong>KonumTakip</strong>
+        <span>Rızaya dayalı paylaşım</span>
+      </div>
+    </div>
+    <button type="button" id="theme-toggle" class="icon-btn" aria-label="Temayı değiştir">◐</button>
+  </header>
+  <main>
+    <section class="consent">
+      <h1>Konum paylaşımına açık rıza</h1>
+      <p>
+        Bu sayfa, <strong id="share-device-name">cihaz</strong> için canlı konum gönderir.
+        Paylaşımı yalnızca bu telefonun veya aracın sahibi / rıza veren kişi başlatmalıdır.
+        Konum, KonumTakip hesabına iletilir; gizli izleme yapılmaz. İstediğiniz anda
+        paylaşımı durdurabilirsiniz. Tarayıcı konum izni isteyecektir.
+      </p>
+      <p id="share-status" class="lead">Paylaşım kapalı.</p>
+      <p id="share-error" class="error" role="alert"></p>
+      <button type="button" id="start-share" class="btn">Konum paylaşımını başlat</button>
+    </section>
+    <div id="share-map" role="application" aria-label="Paylaşılan konum"></div>
+  </main>
+  <script src="/vendor/leaflet/leaflet.js"></script>
+  <script src="/share.js"></script>
+</body>
+</html>
