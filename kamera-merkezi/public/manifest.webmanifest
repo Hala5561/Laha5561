@@ -1,7 +1,7 @@
 {
   "name": "KameraMerkezi",
   "short_name": "KameraMerkezi",
-  "description": "Kendi yetkili kameralarınız için Türkçe çoklu izleme paneli.",
+  "description": "Kendi yetkili kameralarınız ve herkese açık Dünya & Türkiye HD yayınları için Türkçe izleme paneli.",
   "lang": "tr",
   "start_url": "/",
   "display": "standalone",

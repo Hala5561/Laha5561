@@ -15,6 +15,12 @@
     <h1>Kendi cihazınızı kamera yapın</h1>
     <p id="consent-text">Bu sayfa yalnızca sizin yetkili cihazınızı KameraMerkezi paneline canlı bağlar. Kamera ve isteğe bağlı mikrofon izni istenecektir.</p>
     <p class="muted" id="camera-name">Kamera yükleniyor…</p>
+    <label for="quality-select">Yayın kalitesi</label>
+    <select id="quality-select">
+      <option value="1080" selected>Full HD 1080p</option>
+      <option value="720">HD 720p</option>
+      <option value="480">Veri Tasarrufu 480p</option>
+    </select>
     <button type="button" id="start-btn" class="btn primary">Yayını Başlat</button>
     <p id="consent-error" class="error" hidden></p>
   </div>
@@ -28,6 +34,13 @@
     <div class="broadcast-controls">
       <button type="button" id="switch-cam" class="btn">Ön / Arka Kamera</button>
       <button type="button" id="toggle-audio" class="btn">Ses: Kapalı</button>
+      <label class="quality-live">Kalite
+        <select id="quality-live">
+          <option value="1080">Full HD 1080p</option>
+          <option value="720">HD 720p</option>
+          <option value="480">Veri Tasarrufu 480p</option>
+        </select>
+      </label>
     </div>
     <p id="live-status" class="muted">İzleyici bekleniyor…</p>
   </div>

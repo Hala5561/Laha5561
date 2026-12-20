@@ -7,12 +7,13 @@ const express = require("express");
 const { WebSocketServer } = require("ws");
 const db = require("./db");
 const auth = require("./auth");
+const publicCameras = require("./public-cameras");
 
 const ROOT = path.join(__dirname, "..");
 const PUBLIC_DIR = path.join(ROOT, "public");
 const HLS_DIST = path.join(ROOT, "node_modules", "hls.js", "dist");
 
-const CAMERA_TYPES = new Set(["webrtc", "hls", "mjpeg", "demo"]);
+const CAMERA_TYPES = new Set(["webrtc", "hls", "mjpeg", "demo", "youtube", "iframe"]);
 const MAX_CAMERAS = 24;
 const MAX_THUMB_BYTES = 150 * 1024;
 
@@ -75,6 +76,20 @@ function validHttpUrl(value) {
   } catch {
     return false;
   }
+}
+
+function normalizeSourceUrl(type, value) {
+  const raw = String(value || "").trim();
+  if (type === "youtube") {
+    const watch = publicCameras.youtubeWatchUrl(raw);
+    return watch;
+  }
+  if (!validHttpUrl(raw)) return null;
+  return raw;
+}
+
+function needsSourceUrl(type) {
+  return type === "hls" || type === "mjpeg" || type === "youtube" || type === "iframe";
 }
 
 function clampInt(value, min, max, fallback) {
@@ -151,6 +166,86 @@ function dropViewer(cameraId, viewerId, ws) {
     sendJson(room.publisher, { type: "viewer-left", viewerId });
   }
 }
+
+app.get("/api/public-cameras", (_req, res) => {
+  res.json({
+    title: "Herkese Açık Dünya & Türkiye HD Kameraları",
+    notice:
+      "Yalnızca yasal olarak herkese açık şehir, manzara, sahil, liman ve uzay yayınları listelenir. Özel, izinsiz veya kapalı devre kameralar yer almaz.",
+    categories: publicCameras.CATEGORIES,
+    cameras: publicCameras.listPublicCameras(),
+  });
+});
+
+function resolveUrl(base, maybeRelative) {
+  try {
+    return new URL(maybeRelative, base).toString();
+  } catch {
+    return null;
+  }
+}
+
+function allowedHlsTarget(target) {
+  try {
+    const parsed = new URL(target);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (publicCameras.catalogHlsUrls().has(target)) return true;
+    return publicCameras.catalogHlsHosts().has(host);
+  } catch {
+    return false;
+  }
+}
+
+function rewritePlaylist(body, playlistUrl) {
+  return String(body)
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+      if (trimmed.startsWith("#")) {
+        return line.replace(/URI="([^"]+)"/g, (_match, uri) => {
+          const absolute = resolveUrl(playlistUrl, uri);
+          if (!absolute || !allowedHlsTarget(absolute)) return `URI="${uri}"`;
+          return `URI="/api/public-hls?u=${encodeURIComponent(absolute)}"`;
+        });
+      }
+      const absolute = resolveUrl(playlistUrl, trimmed);
+      if (!absolute || !allowedHlsTarget(absolute)) return line;
+      return `/api/public-hls?u=${encodeURIComponent(absolute)}`;
+    })
+    .join("\n");
+}
+
+app.get("/api/public-hls", async (req, res) => {
+  const target = String(req.query.u || "").trim();
+  if (!allowedHlsTarget(target)) {
+    return res.status(400).json({ error: "Bu HLS adresi katalogda yok." });
+  }
+  try {
+    const upstream = await fetch(target, {
+      redirect: "follow",
+      headers: { "User-Agent": "KameraMerkeziPublicHls/1.0", Accept: "*/*" },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!upstream.ok) {
+      return res.status(502).json({ error: "Uzak yayın şu anda çevrimdışı." });
+    }
+    const contentType = String(upstream.headers.get("content-type") || "");
+    const buffer = Buffer.from(await upstream.arrayBuffer());
+    const looksLikePlaylist =
+      /mpegurl|m3u8/i.test(contentType) || target.includes(".m3u8") || buffer.slice(0, 7).toString() === "#EXTM3U";
+    res.setHeader("Cache-Control", "no-store");
+    if (looksLikePlaylist) {
+      res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+      return res.send(rewritePlaylist(buffer.toString("utf8"), target));
+    }
+    res.setHeader("Content-Type", contentType || "application/octet-stream");
+    return res.send(buffer);
+  } catch {
+    return res.status(502).json({ error: "Uzak yayın şu anda çevrimdışı." });
+  }
+});
 
 app.get("/api/health", async (_req, res) => {
   try {
@@ -247,10 +342,15 @@ app.post("/api/cameras", requireUser, async (req, res) => {
       return res.status(400).json({ error: "En fazla 24 kamera ekleyebilirsiniz." });
     }
     let sourceUrl = null;
-    if (type === "hls" || type === "mjpeg") {
-      sourceUrl = String(req.body?.sourceUrl || "").trim();
-      if (!validHttpUrl(sourceUrl)) {
-        return res.status(400).json({ error: "Geçerli bir http(s) yayın adresi girin." });
+    if (needsSourceUrl(type)) {
+      sourceUrl = normalizeSourceUrl(type, req.body?.sourceUrl);
+      if (!sourceUrl) {
+        return res.status(400).json({
+          error:
+            type === "youtube"
+              ? "Geçerli bir YouTube canlı yayın adresi veya video kimliği girin."
+              : "Geçerli bir http(s) yayın adresi girin.",
+        });
       }
     }
     const camera = await db.createCamera({
@@ -282,10 +382,15 @@ app.patch("/api/cameras/:id", requireUser, async (req, res) => {
       }
       patch.name = name;
     }
-    if (req.body?.sourceUrl != null && (current.type === "hls" || current.type === "mjpeg")) {
-      const sourceUrl = String(req.body.sourceUrl).trim();
-      if (!validHttpUrl(sourceUrl)) {
-        return res.status(400).json({ error: "Geçerli bir http(s) yayın adresi girin." });
+    if (req.body?.sourceUrl != null && needsSourceUrl(current.type)) {
+      const sourceUrl = normalizeSourceUrl(current.type, req.body.sourceUrl);
+      if (!sourceUrl) {
+        return res.status(400).json({
+          error:
+            current.type === "youtube"
+              ? "Geçerli bir YouTube canlı yayın adresi veya video kimliği girin."
+              : "Geçerli bir http(s) yayın adresi girin.",
+        });
       }
       patch.sourceUrl = sourceUrl;
     }
@@ -566,4 +671,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, start };
+module.exports = { app, start, publicCameras };

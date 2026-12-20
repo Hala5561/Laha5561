@@ -50,8 +50,30 @@ async function runViewport(browser, viewport) {
   const yayinUrl = await page.$eval(".camera-item input[readonly]", (el) => el.value);
   if (!yayinUrl.includes("/yayin/")) fail(`${viewport.name}: missing broadcast link`);
 
+  await page.click('[data-view="dunya"]');
+  await page.waitForSelector("#view-dunya.active");
+  const publicTitle = await page.$eval("#view-dunya h1", (el) => el.textContent);
+  if (!publicTitle.includes("Herkese Açık Dünya & Türkiye HD Kameraları")) {
+    fail(`${viewport.name}: public HD title missing`);
+  }
+  await page.waitForSelector(".public-card");
+  await page.waitForSelector("#public-map .leaflet-container, #public-map.leaflet-container, #public-map");
+  const nearbyLabel = await page.$eval("#nearby-btn", (el) => el.textContent);
+  if (!nearbyLabel.includes("Yakınımdaki Kameraları Bul")) {
+    fail(`${viewport.name}: nearby button missing`);
+  }
+  await page.click("[data-public-watch]");
+  await page.waitForSelector("#public-watch:not([hidden])");
+  await page.click("#public-watch-add");
+  await page.waitForFunction(() => {
+    const toast = document.getElementById("toast");
+    return toast && !toast.hidden && toast.textContent.includes("ızgaraya");
+  });
+
   await page.click('[data-view="izle"]');
-  await page.waitForSelector(".camera-tile canvas.feed, .camera-tile video");
+  await page.waitForSelector(".camera-tile canvas.feed, .camera-tile video, .camera-tile iframe");
+  const hdBadge = await page.$(".hd-badge");
+  if (!hdBadge) fail(`${viewport.name}: HD badge missing`);
   await page.click('[data-grid="4"]');
   await page.waitForSelector(".camera-grid.grid-4");
   await page.click('[data-grid="9"]');
@@ -81,6 +103,8 @@ async function runViewport(browser, viewport) {
   }
   const liveBefore = await yayin.$eval("#live", (el) => el.hidden && getComputedStyle(el).display === "none");
   if (!liveBefore) fail(`${viewport.name}: live banner visible before consent`);
+  const quality = await yayin.$eval("#quality-select", (el) => el.value);
+  if (quality !== "1080") fail(`${viewport.name}: default quality is not Full HD 1080p`);
   await yayin.click("#start-btn");
   await yayin.waitForSelector("#live:not([hidden]) #live-banner");
   const consentHidden = await yayin.$eval("#consent", (el) => el.hidden);
