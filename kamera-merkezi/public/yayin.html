@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="description" content="KameraMerkezi yayın sayfası — kendi cihazınızı güvenlik kamerası yapın.">
+  <title>Kamera Yayını · KameraMerkezi</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="broadcast-body">
+  <div id="consent" class="consent-card">
+    <img src="/favicon.svg" alt="" width="48" height="48">
+    <h1>Kendi cihazınızı kamera yapın</h1>
+    <p id="consent-text">Bu sayfa yalnızca sizin yetkili cihazınızı KameraMerkezi paneline canlı bağlar. Kamera ve isteğe bağlı mikrofon izni istenecektir.</p>
+    <p class="muted" id="camera-name">Kamera yükleniyor…</p>
+    <button type="button" id="start-btn" class="btn primary">Yayını Başlat</button>
+    <p id="consent-error" class="error" hidden></p>
+  </div>
+
+  <div id="live" class="broadcast-live" hidden>
+    <div id="live-banner" class="live-banner" role="status">
+      <span>🔴 Kamera yayını aktif — Yayını Durdur</span>
+      <button type="button" id="stop-btn" class="btn danger">Yayını Durdur</button>
+    </div>
+    <video id="preview" autoplay playsinline muted></video>
+    <div class="broadcast-controls">
+      <button type="button" id="switch-cam" class="btn">Ön / Arka Kamera</button>
+      <button type="button" id="toggle-audio" class="btn">Ses: Kapalı</button>
+    </div>
+    <p id="live-status" class="muted">İzleyici bekleniyor…</p>
+  </div>
+  <script src="/yayin.js"></script>
+</body>
+</html>
