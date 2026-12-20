@@ -1,0 +1,24 @@
+{
+  "name": "Tam Koruma",
+  "short_name": "Tam Koruma",
+  "description": "Türkçe web güvenlik tarayıcısı: dosya, bağlantı ve şifre kontrolü.",
+  "lang": "tr",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4efe6",
+  "theme_color": "#0f6e6b",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

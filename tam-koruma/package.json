@@ -1,0 +1,25 @@
+{
+  "name": "tam-koruma",
+  "version": "1.0.0",
+  "description": "Tam Koruma — Türkçe web güvenlik tarayıcısı ve masaüstü dosya tarayıcısı",
+  "main": "server/index.js",
+  "type": "commonjs",
+  "private": true,
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node server/index.js",
+    "test": "node --test tests/*.test.mjs && python3 tests/test_scanner.py && node tests/check-gitignore.mjs",
+    "check:browser": "node scripts/browser-check.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "express": "^5.1.0",
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^24.15.0"
+  }
+}

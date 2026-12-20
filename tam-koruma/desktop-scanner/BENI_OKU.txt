@@ -1,0 +1,53 @@
+Tam Koruma — Masaüstü Dosya Tarayıcısı
+=====================================
+
+Bu araç, bilgisayarınızdaki klasörleri tarayan bağımsız bir Python 3 betiğidir.
+Ek paket gerekmez. Windows, macOS ve Linux üzerinde çalışır.
+
+ÖNEMLİ: Bu tarayıcı, işletim sisteminizin gerçek zamanlı antivirüsünün
+(Windows Defender, macOS XProtect, vb.) yerini tutmaz. Onu tamamlar.
+
+Hızlı başlangıç
+---------------
+Windows : tam_koruma_baslat.bat dosyasına çift tıklayın.
+macOS/Linux:
+  chmod +x tam_koruma_baslat.sh
+  ./tam_koruma_baslat.sh
+
+Komut satırı
+------------
+  python3 tam_koruma_scanner.py --path ./Belgeler
+  python3 tam_koruma_scanner.py --path ./Indirilenler --quarantine --report
+  python3 tam_koruma_scanner.py --path ./ornek --online --report tarama-raporu
+  python3 tam_koruma_scanner.py --path ./ornek --sync-url http://127.0.0.1:3000
+
+Seçenekler
+----------
+  --path        Taranacak dosya veya klasör
+  --quarantine  Tehlikeli ve şüpheli dosyaları karantina/ klasörüne taşır
+  --online      SHA-256 özetini Abuse.ch MalwareBazaar'da sorgular
+  --report      Türkçe HTML ve JSON rapor üretir
+  --sync-url    Yalnızca özet sayıları web uygulamanıza gönderir
+  --json        Sonucu JSON olarak yazdırır
+  --restore     .meta.json dosyasından karantinadaki dosyayı geri yükler
+
+Karantina
+---------
+Karantinaya alınan her dosyanın yanında bir .meta.json kaydı oluşur.
+Geri yüklemek için:
+  python3 tam_koruma_scanner.py --restore karantina/DOSYA.meta.json
+
+ClamAV
+------
+Sisteminizde clamscan kuruluysa tarayıcı onu otomatik kullanır.
+
+Güvenli test
+------------
+Gerçek zararlı indirmeden denemek için EICAR test dosyasını kullanın.
+EICAR zararsızdır; antivirüsler onu test için "zararlı" kabul eder.
+
+Çevrimiçi sorgu
+---------------
+MalwareBazaar 2025'ten beri Auth-Key isteyebilir. Ücretsiz anahtar:
+https://auth.abuse.ch/
+Anahtarı ortam değişkeni olarak verin: ABUSECH_AUTH_KEY
