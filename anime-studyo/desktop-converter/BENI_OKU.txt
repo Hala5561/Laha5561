@@ -1,0 +1,60 @@
+AnimeStüdyo — Masaüstü AI Dönüştürücü
+====================================
+
+Bu paket, bilgisayarınızda video ve fotoğrafları anime görünümüne çeviren
+bağımsız bir Python 3 aracıdır. Windows, macOS ve Linux üzerinde çalışır.
+
+İki mod vardır:
+  1) Hızlı Anime Modu
+     OpenCV ile kenar koruyan yumuşatma, renk kuantlama ve mürekkep çizgileri.
+     Her işlemcide hızlıdır. ffmpeg varsa orijinal ses kopyalanır.
+
+  2) Gerçek Yapay Zeka Modu (AnimeGANv2 ONNX)
+     --mode ai ile hayao, shinkai veya paprika stillerinden birini seçin.
+     İlk çalıştırmada açık kaynak AnimeGANv2 ONNX ağırlıkları indirilir.
+     Ağ, kareleri gerçek sinir ağıyla animeleştirir. Orijinal ses ffmpeg ile korunur.
+
+Hızlı başlangıç
+---------------
+Windows : animestudyo_baslat.bat dosyasına çift tıklayın.
+macOS/Linux:
+  chmod +x animestudyo_baslat.sh
+  ./animestudyo_baslat.sh
+
+Komut satırı
+------------
+  python3 anime_cevirici.py
+  python3 anime_cevirici.py --input tatil.mp4 --mode fast
+  python3 anime_cevirici.py --input tatil.mp4 --mode ai --style hayao
+  python3 anime_cevirici.py --input kare.jpg --mode ai --style shinkai --output anime.png
+  python3 anime_cevirici.py --input klip.mp4 --mode fast --fps 24 --width 1280
+
+Seçenekler
+----------
+  --input     Kaynak video veya fotoğraf
+  --output    Çıktı dosyası (verilmezse cikti/ klasörüne yazılır)
+  --mode      fast veya ai
+  --style     hayao, shinkai veya paprika (yalnızca ai)
+  --fps       Çıktı kare hızı
+  --width     Çıktı genişliği (oran korunur)
+  --install   Eksik Python paketlerini kurmayı dener
+
+Gerekli yazılımlar
+------------------
+  Python 3.9+
+  pip paketleri: opencv-python, numpy, onnxruntime, tqdm
+  ffmpeg (önerilir; video sesi için)
+
+Eksik paket olursa araç Türkçe hata verir ve kurulumu önerebilir:
+  python3 -m pip install -r requirements.txt
+
+ffmpeg yoksa:
+  Windows : https://ffmpeg.org/download.html
+  macOS   : brew install ffmpeg
+  Linux   : sudo apt install ffmpeg
+
+Notlar
+------
+  Yapay zeka ağırlıkları models/ klasörüne iner, tekrar indirilmez.
+  Uzun videolar işlemci hızına göre sürebilir. İlerleme çubuğu gösterilir.
+  Bu araç ömür boyu ücretsizdir.
