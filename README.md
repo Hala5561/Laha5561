@@ -1,6 +1,6 @@
 # Sohbet
 
-Sohbet, ailenizle kullanabileceğiniz gerçek zamanlı bir mesajlaşma uygulamasıdır. Hesaplar, sohbetler ve mesajlar SQLite veritabanında saklanır; sunucu yeniden başlasa da veriler durur. Mesajlar, yazıyor bilgisi, çevrimiçi / son görülme durumu ve okundu işaretleri Socket.io ile anında iletilir.
+Sohbet, ailenizle kullanabileceğiniz gerçek zamanlı bir mesajlaşma uygulamasıdır. `DATABASE_URL` tanımlıysa hesaplar, sohbetler, mesajlar, oturum sırrı, şifreleme/VAPID anahtarları ve yüklenen dosyalar PostgreSQL'de kalıcı tutulur. `DATABASE_URL` yoksa yerel geliştirme için SQLite kullanılır. Mesajlar, yazıyor bilgisi, çevrimiçi / son görülme durumu ve okundu işaretleri Socket.io ile anında iletilir.
 
 Yeni kayıt **yalnızca geçerli bir davet kodu** ile yapılabilir. Böylece uygulamayı bilen yabancılar kendi hesaplarını açamaz.
 
@@ -61,7 +61,7 @@ Bu durumda örnek hesaplar oluşmaz, giriş ekranında test hesapları kutusu g�
 7. Yönetici bir kodu **İptal Et** ile kapatabilir; iptal edilen kodla yeni kayıt yapılamaz.
 8. Gerekirse **Aile Üyeleri** listesinden bir üyeyi kaldırabilir. Yönetici hesabı silinemez.
 
-Davet kodları, üyeler, sohbetler ve mesajlar `data/sohbet.db` dosyasında tutulur. Yüklenen fotoğraf ve dosyalar `uploads/` klasöründedir.
+`DATABASE_URL` yokken davet kodları, üyeler, sohbetler ve mesajlar `data/sohbet.db` dosyasında tutulur; yüklenen fotoğraf ve dosyalar `uploads/` klasöründedir. `DATABASE_URL` varken aynı veriler ve dosya içerikleri PostgreSQL'de saklanır.
 
 ## Özellikler
 
@@ -111,11 +111,21 @@ npm start
 4. Platform `PORT` değişkenini kendisi verir. Uygulama `process.env.PORT || 3000` kullanır ve `0.0.0.0` üzerinde dinler; ekstra port ayarı gerekmez.
 5. Yayınlandıktan sonra verilen HTTPS adresini tarayıcıda açın.
 
-Not: SQLite dosyası (`data/sohbet.db`) ve yüklenen dosyalar (`uploads/`) varsayılan diskte kalıcı olmayabilir. Kalıcı veri için Render'da persistent disk, Railway'de volume bağlayın; aksi halde yeniden dağıtımda veriler sıfırlanabilir.
+Kalıcı yayın için bir PostgreSQL veritabanı bağlayın ve `DATABASE_URL` ortam değişkenini verin. Render ücretsiz web servisinde yerel disk geçicidir; `DATABASE_URL` yoksa yeniden dağıtım veya uyku sonrası SQLite dosyası ve `uploads/` silinir. `DATABASE_URL` tanımlıyken uygulama açılışta `PostgreSQL (persistent)` yazar; yoksa `SQLite (local)` yazar. `/api/health` ve `/health` aynı depolama bilgisini döner.
 
-İsteğe bağlı Web Push ayarları: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Bunlar yoksa sunucu ilk açılışta anahtar üretir ve SQLite içinde saklar; ekstra kurulum gerekmez.
+İsteğe bağlı Web Push ayarları: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Bunlar yoksa sunucu ilk açılışta anahtar üretir ve veritabanındaki `app_settings` / `app_meta` tablolarında saklar; ekstra kurulum gerekmez.
 
-İsteğe bağlı mesaj şifreleme anahtarı: `CHAT_ENCRYPTION_KEY`. Yoksa sunucu ilk açılışta bir anahtar üretir ve SQLite içindeki `app_settings` tablosunda saklar.
+İsteğe bağlı mesaj şifreleme anahtarı: `MESSAGE_ENCRYPTION_KEY` veya `CHAT_ENCRYPTION_KEY`. Yoksa sunucu ilk açılışta bir anahtar üretir ve veritabanında saklar. Oturum imza sırrı için `JWT_SECRET` verilebilir; yoksa üretilen sır da veritabanında tutulur, böylece yeniden başlatmadan sonra mevcut giriş çerezleri geçerli kalır.
+
+## Kalıcılık testi
+
+Yerel PostgreSQL ve SQLite için:
+
+```bash
+npm test
+```
+
+Bu komut şema kurulumunu, `SEED_DEMO=0` davranışını, kayıt/giriş, şifreli mesaj, dosya yükleme, yedekleme ve sunucu yeniden başladıktan sonra oturum, mesaj ve dosyanın durduğunu kontrol eder.
 
 ## Duman testi
 

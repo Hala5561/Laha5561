@@ -7,7 +7,8 @@ const cookieParser = require("cookie-parser");
 const multer = require("multer");
 const { Server } = require("socket.io");
 const { v4: uuid } = require("uuid");
-const { db, now, ROOT, UPLOAD_DIR } = require("./db");
+const { db, now, ROOT, usesPostgres, storageLabel } = require("./db");
+const files = require("./files");
 const { seedIfEmpty, DEMO_INVITE_CODE } = require("./seed");
 const { encryptBody, hydrateMessage } = require("./crypto");
 const { exportUserBackup, exportFamilyBackup, importFamilyBackup } = require("./backup");
@@ -94,16 +95,10 @@ app.use(express.static(path.join(ROOT, "public"), {
   },
 }));
 
-const diskStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
-  filename: (_req, file, cb) => {
-    const ext = safeExt(file.originalname, file.mimetype);
-    cb(null, `${uuid()}${ext}`);
-  },
-});
+const uploadStorage = multer.memoryStorage();
 
 const avatarUpload = multer({
-  storage: diskStorage,
+  storage: uploadStorage,
   limits: { fileSize: MAX_PHOTO_BYTES, files: 1 },
   fileFilter: (_req, file, cb) => {
     if (classifyUpload(file) !== "image") {
@@ -115,7 +110,7 @@ const avatarUpload = multer({
 });
 
 const upload = multer({
-  storage: diskStorage,
+  storage: uploadStorage,
   limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
   fileFilter: (_req, file, cb) => {
     const kind = classifyUpload(file);
@@ -128,7 +123,7 @@ const upload = multer({
 });
 
 const stickerUpload = multer({
-  storage: diskStorage,
+  storage: uploadStorage,
   limits: { fileSize: MAX_PHOTO_BYTES, files: 1 },
   fileFilter: (_req, file, cb) => {
     if (classifyUpload(file) !== "image") {
@@ -308,66 +303,34 @@ async function translateText(text, sourceLang, targetLang) {
   throw error;
 }
 
-function sendMediaFile(req, res, filePath, mime, { downloadName } = {}) {
-  const stat = fs.statSync(filePath);
-  const size = stat.size;
-  res.setHeader("Accept-Ranges", "bytes");
-  res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-  res.setHeader("Content-Type", mime || "application/octet-stream");
-  if (downloadName) {
-    res.setHeader(
-      "Content-Disposition",
-      `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`
-    );
-  } else {
-    res.setHeader("Content-Disposition", "inline");
+function persistUpload(file) {
+  if (!file) return null;
+  const ext = safeExt(file.originalname, file.mimetype);
+  const filename = `${uuid()}${ext}`;
+  const buffer = file.buffer || (file.path ? fs.readFileSync(file.path) : null);
+  if (!buffer) {
+    const err = new Error("Dosya yüklenemedi.");
+    err.status = 400;
+    throw err;
   }
+  files.save(filename, buffer, mimeForFile(file));
+  file.filename = filename;
+  file.size = buffer.length;
+  return file;
+}
 
-  const range = req.headers.range;
-  if (range) {
-    const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
-    if (!match) {
-      res.status(416).setHeader("Content-Range", `bytes */${size}`);
-      res.end();
-      return;
-    }
-    let start = match[1] === "" ? null : Number(match[1]);
-    let end = match[2] === "" ? null : Number(match[2]);
-    if (start == null && end == null) {
-      res.status(416).setHeader("Content-Range", `bytes */${size}`);
-      res.end();
-      return;
-    }
-    if (start == null) {
-      const suffix = end;
-      start = Math.max(size - suffix, 0);
-      end = size - 1;
-    } else {
-      if (end == null || end >= size) end = size - 1;
-    }
-    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= size || start > end) {
-      res.status(416).setHeader("Content-Range", `bytes */${size}`);
-      res.end();
-      return;
-    }
-    res.status(206);
-    res.setHeader("Content-Range", `bytes ${start}-${end}/${size}`);
-    res.setHeader("Content-Length", String(end - start + 1));
-    if (req.method === "HEAD") {
-      res.end();
-      return;
-    }
-    fs.createReadStream(filePath, { start, end }).pipe(res);
-    return;
-  }
+function discardUpload(file) {
+  if (!file) return;
+  if (file.filename) files.remove(file.filename);
+  if (file.path) fs.promises.unlink(file.path).catch(() => {});
+}
 
-  res.status(200);
-  res.setHeader("Content-Length", String(size));
-  if (req.method === "HEAD") {
-    res.end();
-    return;
+function sendMediaFile(req, res, storedName, mime, options = {}) {
+  if (!files.send(req, res, storedName, mime, options)) {
+    const err = new Error("Dosya bulunamadı.");
+    err.status = 404;
+    throw err;
   }
-  fs.createReadStream(filePath).pipe(res);
 }
 
 function httpError(status, message) {
@@ -976,7 +939,7 @@ function cleanupExpiredMessages() {
   tx();
   for (const row of expired) {
     if (row.attachment_path) {
-      fs.promises.unlink(path.join(UPLOAD_DIR, path.basename(row.attachment_path))).catch(() => {});
+      files.remove(row.attachment_path);
     }
   }
   for (const chatId of touched) {
@@ -1093,8 +1056,7 @@ function removeUserAccount(targetId) {
   tx();
 
   if (target.avatar_path) {
-    const avatarFile = path.join(UPLOAD_DIR, path.basename(target.avatar_path));
-    fs.promises.unlink(avatarFile).catch(() => {});
+    files.remove(target.avatar_path);
   }
 
   const sockets = online.get(targetId);
@@ -1111,8 +1073,22 @@ function removeUserAccount(targetId) {
   for (const row of chats) emitChatRefresh(row.chat_id);
 }
 
+function healthPayload() {
+  db.prepare("SELECT 1 AS ok").get();
+  return {
+    ok: true,
+    name: "Sohbet",
+    storage: storageLabel,
+    persistent: usesPostgres,
+  };
+}
+
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, name: "Sohbet" });
+  res.json(healthPayload());
+});
+
+app.get("/health", (_req, res) => {
+  res.json(healthPayload());
 });
 
 app.get("/api/auth/status", (_req, res) => {
@@ -1273,12 +1249,13 @@ app.post("/api/me/avatar", requireAuth, (req, res, next) => {
     if (err) return next(httpError(400, err.message || "Avatar yüklenemedi."));
     try {
       if (!req.file) throw httpError(400, "Bir görsel seçin.");
+      persistUpload(req.file);
       if (!req.file.mimetype.startsWith("image/")) {
-        fs.unlinkSync(req.file.path);
+        discardUpload(req.file);
         throw httpError(400, "Avatar için bir görsel seçin.");
       }
       if (req.user.avatar_path) {
-        fs.promises.unlink(path.join(UPLOAD_DIR, path.basename(req.user.avatar_path))).catch(() => {});
+        files.remove(req.user.avatar_path);
       }
       db.prepare("UPDATE users SET avatar_path = ? WHERE id = ?").run(req.file.filename, req.user.id);
       res.json({ user: publicUser(getUserById(req.user.id), { online: true }) });
@@ -1292,9 +1269,7 @@ app.get("/api/avatars/:userId", requireAuth, (req, res, next) => {
   try {
     const user = getUserById(req.params.userId);
     if (!user || !user.avatar_path) throw httpError(404, "Avatar yok.");
-    const filePath = path.join(UPLOAD_DIR, path.basename(user.avatar_path));
-    if (!filePath.startsWith(UPLOAD_DIR) || !fs.existsSync(filePath)) throw httpError(404, "Avatar yok.");
-    res.sendFile(filePath);
+    if (!files.send(req, res, user.avatar_path)) throw httpError(404, "Avatar yok.");
   } catch (err) {
     next(err);
   }
@@ -1548,9 +1523,10 @@ app.post("/api/chats/:id/messages", requireAuth, (req, res, next) => {
         if (!reply || isExpired(reply)) throw httpError(400, "Yanıtlanan mesaj bulunamadı.");
       }
       if (req.file) {
+        persistUpload(req.file);
         const limitError = uploadLimitError(req.file);
         if (limitError) {
-          fs.promises.unlink(req.file.path).catch(() => {});
+          discardUpload(req.file);
           throw httpError(400, limitError);
         }
       }
@@ -1603,7 +1579,7 @@ app.post("/api/chats/:id/messages", requireAuth, (req, res, next) => {
       notifyChatMessage(message, req.user);
       res.status(201).json({ message });
     } catch (error) {
-      if (req.file) fs.promises.unlink(req.file.path).catch(() => {});
+      discardUpload(req.file);
       next(error);
     }
   });
@@ -1618,7 +1594,7 @@ app.delete("/api/messages/:id", requireAuth, (req, res, next) => {
     if (message.type === "system" || message.type === "call") throw httpError(400, "Bu mesaj silinemez.");
     db.prepare("UPDATE messages SET deleted_at = ?, body = '' WHERE id = ?").run(now(), message.id);
     if (message.attachment_path) {
-      fs.promises.unlink(path.join(UPLOAD_DIR, path.basename(message.attachment_path))).catch(() => {});
+      files.remove(message.attachment_path);
     }
     const updated = publicMessage(db.prepare("SELECT * FROM messages WHERE id = ?").get(message.id));
     emitToChat(message.chat_id, "message:deleted", updated);
@@ -1634,9 +1610,7 @@ function serveChatFile(req, res, next) {
     const message = db.prepare("SELECT * FROM messages WHERE id = ?").get(req.params.messageId);
     if (!message || !message.attachment_path || message.deleted_at || isExpired(message)) throw httpError(404, "Dosya bulunamadı.");
     assertMember(message.chat_id, req.user.id);
-    const filePath = path.join(UPLOAD_DIR, path.basename(message.attachment_path));
-    if (!filePath.startsWith(UPLOAD_DIR) || !fs.existsSync(filePath)) throw httpError(404, "Dosya bulunamadı.");
-    sendMediaFile(req, res, filePath, message.attachment_mime || "application/octet-stream", {
+    sendMediaFile(req, res, message.attachment_path, message.attachment_mime || "application/octet-stream", {
       downloadName: message.type === "file" ? (message.attachment_name || "dosya") : null,
     });
   } catch (err) {
@@ -1672,9 +1646,7 @@ app.get("/api/stickers/:id/image", requireAuth, (req, res, next) => {
   try {
     const row = db.prepare("SELECT * FROM custom_stickers WHERE id = ?").get(req.params.id);
     if (!row || !row.image_path) throw httpError(404, "Çıkartma görseli yok.");
-    const filePath = path.join(UPLOAD_DIR, path.basename(row.image_path));
-    if (!filePath.startsWith(UPLOAD_DIR) || !fs.existsSync(filePath)) throw httpError(404, "Çıkartma görseli yok.");
-    sendMediaFile(req, res, filePath, row.image_mime || "image/png");
+    sendMediaFile(req, res, row.image_path, row.image_mime || "image/png");
   } catch (err) {
     next(err);
   }
@@ -1691,16 +1663,17 @@ app.post("/api/stickers", requireAuth, (req, res, next) => {
         .prepare("SELECT COUNT(*) AS n FROM custom_stickers WHERE user_id = ? AND deleted_at IS NULL")
         .get(req.user.id).n;
       if (count >= MAX_CUSTOM_STICKERS) {
-        if (req.file) fs.promises.unlink(req.file.path).catch(() => {});
+        discardUpload(req.file);
         throw httpError(400, "En fazla 60 özel çıkartma kaydedebilirsiniz.");
       }
       const source = req.file ? "photo" : "emoji";
       const emoji = String(req.body.emoji || "").trim().slice(0, 8);
       if (source === "emoji" && !emoji) throw httpError(400, "Bir emoji veya fotoğraf seçin.");
       if (req.file) {
+        persistUpload(req.file);
         const limitError = uploadLimitError(req.file);
         if (limitError) {
-          fs.promises.unlink(req.file.path).catch(() => {});
+          discardUpload(req.file);
           throw httpError(400, limitError);
         }
       }
@@ -1731,7 +1704,7 @@ app.post("/api/stickers", requireAuth, (req, res, next) => {
       const sticker = publicCustomSticker(db.prepare("SELECT * FROM custom_stickers WHERE id = ?").get(id));
       res.status(201).json({ sticker });
     } catch (error) {
-      if (req.file) fs.promises.unlink(req.file.path).catch(() => {});
+      discardUpload(req.file);
       next(error);
     }
   });
@@ -2086,6 +2059,7 @@ setInterval(() => {
 
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`Sohbet hazır: http://127.0.0.1:${PORT}`);
+  console.log(`Depolama: ${storageLabel}`);
   if (process.env.SEED_DEMO !== "0") {
     console.log(`Demo yönetici: ayse / demo123`);
     console.log(`Demo davet kodu: ${DEMO_INVITE_CODE}`);

@@ -1,23 +1,17 @@
-const fs = require("fs");
-const path = require("path");
-const { db, now, UPLOAD_DIR } = require("./db");
+const { db, now } = require("./db");
 const { encryptBody, decryptBody } = require("./crypto");
+const files = require("./files");
 
 const BACKUP_APP = "Sohbet";
 const BACKUP_VERSION = 1;
 
 function fileToBase64(filename) {
   if (!filename) return null;
-  const filePath = path.join(UPLOAD_DIR, path.basename(filename));
-  if (!filePath.startsWith(UPLOAD_DIR) || !fs.existsSync(filePath)) return null;
-  return fs.readFileSync(filePath).toString("base64");
+  return files.toBase64(filename);
 }
 
 function writeBase64File(filename, base64) {
-  if (!filename || !base64) return;
-  const safe = path.basename(filename);
-  if (!safe) return;
-  fs.writeFileSync(path.join(UPLOAD_DIR, safe), Buffer.from(String(base64), "base64"));
+  files.writeBase64(filename, base64);
 }
 
 function userChatIds(userId) {

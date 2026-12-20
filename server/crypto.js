@@ -1,8 +1,9 @@
 const crypto = require("crypto");
-const { db } = require("./db");
+const { getSetting, setSetting, getMeta, setMeta } = require("./db");
 
 const PREFIX = "enc:v1:";
 const SETTING_KEY = "chat_encryption_key";
+const META_KEY = "message_encryption_key";
 
 function deriveKey(secret) {
   const trimmed = String(secret || "").trim();
@@ -10,28 +11,22 @@ function deriveKey(secret) {
   return crypto.createHash("sha256").update(trimmed, "utf8").digest();
 }
 
-function readSetting(key) {
-  const row = db.prepare("SELECT value FROM app_settings WHERE key = ?").get(key);
-  return row ? row.value : null;
-}
-
-function writeSetting(key, value) {
-  db.prepare(
-    `INSERT INTO app_settings (key, value) VALUES (?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
-  ).run(key, value);
+function persistEncryptionKey(stored) {
+  setSetting(SETTING_KEY, stored);
+  setMeta(SETTING_KEY, stored);
+  setMeta(META_KEY, stored);
 }
 
 function loadEncryptionKey() {
-  const fromEnv = process.env.CHAT_ENCRYPTION_KEY;
+  const fromEnv = process.env.MESSAGE_ENCRYPTION_KEY || process.env.CHAT_ENCRYPTION_KEY;
   if (fromEnv && String(fromEnv).trim()) {
     return deriveKey(fromEnv);
   }
-  let stored = readSetting(SETTING_KEY);
+  let stored = getSetting(SETTING_KEY) || getMeta(META_KEY) || getMeta(SETTING_KEY);
   if (!stored) {
     stored = crypto.randomBytes(32).toString("hex");
-    writeSetting(SETTING_KEY, stored);
   }
+  persistEncryptionKey(stored);
   return deriveKey(stored);
 }
 

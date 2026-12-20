@@ -1,21 +1,31 @@
 const fs = require("fs");
 const path = require("path");
 const Database = require("better-sqlite3");
+const { createPostgresDatabase, POSTGRES_SCHEMA } = require("./pg-db");
 
 const ROOT = path.join(__dirname, "..");
 const DATA_DIR = path.join(ROOT, "data");
 const UPLOAD_DIR = path.join(ROOT, "uploads");
 const DB_PATH = path.join(DATA_DIR, "sohbet.db");
+const DATABASE_URL = String(process.env.DATABASE_URL || "").trim();
+const usesPostgres = Boolean(DATABASE_URL);
+const storageBackend = usesPostgres ? "postgres" : "sqlite";
+const storageLabel = usesPostgres ? "PostgreSQL (persistent)" : "SQLite (local)";
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
-const db = new Database(DB_PATH);
-db.pragma("journal_mode = WAL");
-db.pragma("foreign_keys = ON");
-db.pragma("busy_timeout = 5000");
+function now() {
+  return Date.now();
+}
 
-db.exec(`
+function openSqlite() {
+  const sqlite = new Database(DB_PATH);
+  sqlite.pragma("journal_mode = WAL");
+  sqlite.pragma("foreign_keys = ON");
+  sqlite.pragma("busy_timeout = 5000");
+
+  sqlite.exec(`
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   handle TEXT NOT NULL UNIQUE,
@@ -106,6 +116,12 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS app_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -143,31 +159,31 @@ CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id);
 CREATE INDEX IF NOT EXISTS idx_custom_stickers_user ON custom_stickers(user_id, created_at);
 `);
 
-function columnNames(table) {
-  return db.prepare(`PRAGMA table_info(${table})`).all().map((col) => col.name);
-}
-
-function ensureColumn(table, name, definition) {
-  if (!columnNames(table).includes(name)) {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+  function columnNames(table) {
+    return sqlite.prepare(`PRAGMA table_info(${table})`).all().map((col) => col.name);
   }
-}
 
-ensureColumn("users", "role", "TEXT NOT NULL DEFAULT 'member'");
-ensureColumn("users", "phone", "TEXT NOT NULL DEFAULT ''");
-ensureColumn("messages", "sender_name", "TEXT NOT NULL DEFAULT ''");
-ensureColumn("messages", "client_id", "TEXT");
-ensureColumn("messages", "expires_at", "INTEGER");
-ensureColumn("chats", "disappearing_seconds", "INTEGER NOT NULL DEFAULT 0");
-db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_sender_client ON messages(sender_id, client_id)");
-db.exec("CREATE INDEX IF NOT EXISTS idx_messages_expires ON messages(expires_at)");
+  function ensureColumn(table, name, definition) {
+    if (!columnNames(table).includes(name)) {
+      sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+    }
+  }
 
-function migrateMessageTypes() {
-  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get();
-  const sql = row?.sql || "";
-  if (sql.includes("'video'") && sql.includes("'sticker'") && sql.includes("'call'") && sql.includes("'audio'")) return;
-  db.pragma("foreign_keys = OFF");
-  db.exec(`
+  ensureColumn("users", "role", "TEXT NOT NULL DEFAULT 'member'");
+  ensureColumn("users", "phone", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn("messages", "sender_name", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn("messages", "client_id", "TEXT");
+  ensureColumn("messages", "expires_at", "INTEGER");
+  ensureColumn("chats", "disappearing_seconds", "INTEGER NOT NULL DEFAULT 0");
+  sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_sender_client ON messages(sender_id, client_id)");
+  sqlite.exec("CREATE INDEX IF NOT EXISTS idx_messages_expires ON messages(expires_at)");
+
+  function migrateMessageTypes() {
+    const row = sqlite.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get();
+    const sql = row?.sql || "";
+    if (sql.includes("'video'") && sql.includes("'sticker'") && sql.includes("'call'") && sql.includes("'audio'")) return;
+    sqlite.pragma("foreign_keys = OFF");
+    sqlite.exec(`
     CREATE TABLE messages_migrated (
       id TEXT PRIMARY KEY,
       chat_id TEXT NOT NULL,
@@ -203,18 +219,56 @@ function migrateMessageTypes() {
     ALTER TABLE messages_migrated RENAME TO messages;
     CREATE INDEX IF NOT EXISTS idx_messages_chat_created ON messages(chat_id, created_at);
   `);
-  db.pragma("foreign_keys = ON");
+    sqlite.pragma("foreign_keys = ON");
+  }
+
+  migrateMessageTypes();
+  ensureColumn("messages", "client_id", "TEXT");
+  ensureColumn("messages", "expires_at", "INTEGER");
+  ensureColumn("chats", "disappearing_seconds", "INTEGER NOT NULL DEFAULT 0");
+  sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_sender_client ON messages(sender_id, client_id)");
+  sqlite.exec("CREATE INDEX IF NOT EXISTS idx_messages_expires ON messages(expires_at)");
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS app_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    )
+  `);
+  return sqlite;
 }
 
-migrateMessageTypes();
-ensureColumn("messages", "client_id", "TEXT");
-ensureColumn("messages", "expires_at", "INTEGER");
-ensureColumn("chats", "disappearing_seconds", "INTEGER NOT NULL DEFAULT 0");
-db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_sender_client ON messages(sender_id, client_id)");
-db.exec("CREATE INDEX IF NOT EXISTS idx_messages_expires ON messages(expires_at)");
+function openPostgres() {
+  const postgres = createPostgresDatabase(DATABASE_URL);
+  postgres.exec(POSTGRES_SCHEMA);
+  postgres.prepare("SELECT 1 AS ok").get();
+  return postgres;
+}
 
-function now() {
-  return Date.now();
+const db = usesPostgres ? openPostgres() : openSqlite();
+
+function getMeta(key) {
+  const row = db.prepare("SELECT value FROM app_meta WHERE key = ?").get(key);
+  return row ? row.value : null;
+}
+
+function setMeta(key, value) {
+  db.prepare(
+    `INSERT INTO app_meta (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  ).run(key, String(value), now());
+}
+
+function getSetting(key) {
+  const row = db.prepare("SELECT value FROM app_settings WHERE key = ?").get(key);
+  return row ? row.value : null;
+}
+
+function setSetting(key, value) {
+  db.prepare(
+    `INSERT INTO app_settings (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  ).run(key, String(value));
 }
 
 module.exports = {
@@ -224,4 +278,12 @@ module.exports = {
   DATA_DIR,
   UPLOAD_DIR,
   DB_PATH,
+  DATABASE_URL,
+  usesPostgres,
+  storageBackend,
+  storageLabel,
+  getMeta,
+  setMeta,
+  getSetting,
+  setSetting,
 };
