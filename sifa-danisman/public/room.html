@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0d3b32" />
+  <title>ŞifaDanışman · Oda</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="room-shell">
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="/"><img src="/favicon.svg" alt="" /><span data-i18n="brand">ŞifaDanışman</span></a>
+      <nav class="nav">
+        <span id="room-code" class="muted"></span>
+        <label class="lang"><select id="lang-switch" aria-label="Language"></select></label>
+      </nav>
+    </div>
+  </header>
+  <div class="wrap disclaimer">
+    <strong data-i18n="disclaimerTitle"></strong>
+    <div data-i18n="disclaimer"></div>
+  </div>
+  <p class="wrap notice hidden" id="room-error"></p>
+  <main class="room-main" id="room-main">
+    <section>
+      <div class="toolbar">
+        <button class="ghost tab-btn active" type="button" id="tab-chat" data-i18n="chatTab">Yazılı Sohbet</button>
+        <button class="ghost tab-btn" type="button" id="tab-video" data-i18n="videoTab">HD Görüntülü Görüşme</button>
+      </div>
+      <div id="chat-pane">
+        <div class="panel chat-log" id="chat-log"></div>
+        <form class="toolbar" id="chat-form">
+          <input id="chat-input" data-i18n-placeholder="messagePlaceholder" style="flex:1" />
+          <button class="primary" type="submit" data-i18n="send">Gönder</button>
+        </form>
+      </div>
+      <div id="video-pane" class="hidden">
+        <div class="video-stage">
+          <video id="remote-video" autoplay playsinline></video>
+          <video id="local-video" autoplay playsinline muted></video>
+          <div class="subtitles" id="subtitles">
+            <div class="orig" id="sub-orig"></div>
+            <div id="sub-tr"></div>
+          </div>
+        </div>
+        <div class="toolbar">
+          <button class="primary" type="button" id="start-call" data-i18n="startCall">Görüşmeyi başlat</button>
+          <button class="ghost" type="button" id="hangup" data-i18n="hangup">Görüşmeyi bitir</button>
+          <button class="ghost" type="button" id="toggle-cam" data-i18n="camOn">Kamera açık</button>
+          <button class="ghost" type="button" id="toggle-mic" data-i18n="micOn">Mikrofon açık</button>
+          <label><span data-i18n="quality"></span>
+            <select id="quality">
+              <option value="720">HD 720p</option>
+              <option value="1080">Full HD 1080p</option>
+            </select>
+          </label>
+        </div>
+      </div>
+    </section>
+    <aside class="panel">
+      <h2 data-i18n="roomTitle">Danışmanlık odası</h2>
+      <p class="muted" id="peer-status" data-i18n="waitingPeer"></p>
+      <label><span data-i18n="spokenLang"></span><select id="spoken-lang"></select></label>
+      <div class="toolbar">
+        <button class="gold" type="button" id="voice-toggle"></button>
+        <button class="ghost" type="button" id="tts-toggle"></button>
+      </div>
+      <form id="type-speak-form">
+        <label><span data-i18n="typeSpeak"></span><input id="type-speak-input" /></label>
+        <button class="primary" type="submit" data-i18n="typeSpeakSend">Tercüme et ve seslendir</button>
+      </form>
+      <div class="chat-log" id="voice-log" style="height:220px;margin-top:12px"></div>
+    </aside>
+  </main>
+  <script src="/i18n.js"></script>
+  <script src="/room.js"></script>
+</body>
+</html>
