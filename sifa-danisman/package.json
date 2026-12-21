@@ -1,0 +1,27 @@
+{
+  "name": "sifa-danisman",
+  "version": "1.0.0",
+  "description": "ŞifaDanışman (ShifaConsult) — uluslararası uzaktan kupa, sülük ve bitkisel danışmanlık PWA",
+  "main": "server/index.js",
+  "type": "commonjs",
+  "private": true,
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node server/index.js",
+    "test": "node --check server/index.js && node --check server/db.js && node --check server/auth.js && node --check server/translate.js && node --test tests/*.test.mjs && node tests/check-gitignore.mjs",
+    "check:browser": "node scripts/browser-check.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "express": "^5.1.0",
+    "pg": "^8.16.3",
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^24.15.0"
+  }
+}
