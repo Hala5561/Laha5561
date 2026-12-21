@@ -145,6 +145,15 @@
       saved: "Kaydedildi",
       error: "Bir sorun oluştu",
       footer: "ŞifaDanışman · ShifaConsult · Uzaktan bilgilendirme danışmanlığı",
+      shareLabel: "Paylaş",
+      share: "Paylaş",
+      copyLink: "Bağlantıyı kopyala",
+      shareCopied: "Bağlantı kopyalandı",
+      shareMessage: "ŞifaDanışman: kupa terapi (hacamat), sülük terapi ve bitkisel karışımlar için uluslararası uzaktan bilgilendirme danışmanlığı. Canlı sesli tercüme, HD görüntü ve sohbet.",
+      seoTitle: "ŞifaDanışman | Uluslararası uzaktan kupa, sülük ve bitkisel danışmanlık",
+      seoDescription: "Kupa terapi (hacamat), sülük terapi (hirudoterapi) ve bitkisel karışımlar için uluslararası uzaktan bilgilendirme danışmanlığı. Canlı sesli tercüme, HD görüntülü görüşme ve yazılı sohbet.",
+      consultantTitle: "Geleneksel Tamamlayıcı Sağlık Bilgilendirme Danışmanı",
+      consultantBio: "Kupa terapi (hacamat), sülük terapi ve bitkisel karışımlar hakkında uluslararası, uzaktan bilgilendirme danışmanlığı sunuyorum. Görüşmeler yazılı veya HD görüntülü yapılabilir; canlı sesli tercüme ile farklı dillerde net iletişim kurulur.",
     },
     en: {
       brand: "ShifaConsult",
@@ -282,6 +291,15 @@
       saved: "Saved",
       error: "Something went wrong",
       footer: "ŞifaDanışman · ShifaConsult · Remote informational consulting",
+      shareLabel: "Share",
+      share: "Share",
+      copyLink: "Copy link",
+      shareCopied: "Link copied",
+      shareMessage: "ShifaConsult: international remote informational consultation for Cupping Therapy (Hijama), Hirudotherapy (Leech Therapy), and Herbal Blends, with live voice translation and HD video or chat.",
+      seoTitle: "ShifaConsult | International remote cupping, hirudotherapy and herbal consultation",
+      seoDescription: "International remote informational consultation for Cupping Therapy (Hijama), Hirudotherapy (Leech Therapy), and Herbal Blends, with live voice translation and HD video or chat.",
+      consultantTitle: "Traditional Complementary Health Information Consultant",
+      consultantBio: "I offer international remote informational consultation on Cupping Therapy (Hijama), Hirudotherapy (Leech Therapy), and Herbal Blends. Sessions can be written or HD video, with live voice translation for clear communication across languages.",
     },
     de: {
       brand: "ShifaConsult",
@@ -419,6 +437,15 @@
       saved: "Gespeichert",
       error: "Etwas ist schiefgelaufen",
       footer: "ŞifaDanışman · ShifaConsult · Informative Fernberatung",
+      shareLabel: "Teilen",
+      share: "Teilen",
+      copyLink: "Link kopieren",
+      shareCopied: "Link kopiert",
+      shareMessage: "ShifaConsult: internationale informative Fernberatung zu Schröpfen / Hijama (Cupping Therapy), Blutegeltherapie / Hirudotherapie und Kräutermischungen, mit Live-Sprachübersetzung sowie HD-Video oder Chat.",
+      seoTitle: "ShifaConsult | Internationale Fernberatung zu Schröpfen, Blutegeln und Kräutern",
+      seoDescription: "Internationale informative Fernberatung zu Schröpfen / Hijama (Cupping Therapy), Blutegeltherapie / Hirudotherapie und Kräutermischungen, mit Live-Sprachübersetzung sowie HD-Video oder Chat.",
+      consultantTitle: "Berater für traditionelle komplementäre Gesundheitsinformation",
+      consultantBio: "Ich biete internationale informative Fernberatung zu Schröpfen / Hijama (Cupping Therapy), Blutegeltherapie / Hirudotherapie und Kräutermischungen. Gespräche sind schriftlich oder per HD-Video möglich, mit Live-Sprachübersetzung für klare Verständigung.",
     },
     ar: {
       brand: "شفاء للاستشارة",
@@ -556,6 +583,15 @@
       saved: "تم الحفظ",
       error: "حدث خطأ",
       footer: "ŞifaDanışman · ShifaConsult · استشارة معلوماتية عن بُعد",
+      shareLabel: "مشاركة",
+      share: "مشاركة",
+      copyLink: "نسخ الرابط",
+      shareCopied: "تم نسخ الرابط",
+      shareMessage: "شفاء للاستشارة: استشارة معلوماتية دولية عن بُعد حول الحجامة والعلاج بالعلق والخلطات العشبية، مع ترجمة صوتية مباشرة وفيديو عالي الدقة أو دردشة.",
+      seoTitle: "شفاء للاستشارة | استشارة دولية عن بُعد للحجامة والعلق والأعشاب",
+      seoDescription: "استشارة معلوماتية دولية عن بُعد حول الحجامة (Cupping Therapy)، والعلاج بالعلق (Hirudotherapy)، والخلطات العشبية، مع ترجمة صوتية مباشرة ومكالمة فيديو عالية الدقة أو دردشة.",
+      consultantTitle: "مستشار معلومات الصحة التقليدية التكميلية",
+      consultantBio: "أقدّم استشارة معلوماتية دولية عن بُعد حول الحجامة والعلاج بالعلق والخلطات العشبية. يمكن أن تكون الجلسات مكتوبة أو عبر فيديو عالي الدقة، مع ترجمة صوتية مباشرة لتواصل واضح بين اللغات.",
     },
     ru: {
       brand: "ShifaConsult",
@@ -693,6 +729,15 @@
       saved: "Сохранено",
       error: "Произошла ошибка",
       footer: "ŞifaDanışman · ShifaConsult · Дистанционная информационная консультация",
+      shareLabel: "Поделиться",
+      share: "Поделиться",
+      copyLink: "Скопировать ссылку",
+      shareCopied: "Ссылка скопирована",
+      shareMessage: "ShifaConsult: международная дистанционная информационная консультация по баночной терапии / хиджаме, гирудотерапии и травяным смесям с живым голосовым переводом и HD-видео или чатом.",
+      seoTitle: "ShifaConsult | Международная дистанционная консультация: хиджама, гирудотерапия, травы",
+      seoDescription: "Международная дистанционная информационная консультация по баночной терапии / хиджаме (Cupping Therapy), гирудотерапии (Hirudotherapy) и травяным смесям с живым голосовым переводом и HD-видео или чатом.",
+      consultantTitle: "Консультант по традиционной комплементарной медицинской информации",
+      consultantBio: "Я провожу международные дистанционные информационные консультации по баночной терапии / хиджаме, гирудотерапии и травяным смесям. Встречи возможны письменно или по HD-видео, с живым голосовым переводом для ясного общения на разных языках.",
     },
     fr: {
       brand: "ShifaConsult",
@@ -830,24 +875,76 @@
       saved: "Enregistré",
       error: "Une erreur est survenue",
       footer: "ŞifaDanışman · ShifaConsult · Conseil informatif à distance",
+      shareLabel: "Partager",
+      share: "Partager",
+      copyLink: "Copier le lien",
+      shareCopied: "Lien copié",
+      shareMessage: "ShifaConsult : consultation informative internationale à distance sur la thérapie par ventouses / hijama, l'hirudothérapie et les mélanges de plantes, avec traduction vocale en direct et visio HD ou chat.",
+      seoTitle: "ShifaConsult | Consultation internationale à distance : ventouses, hirudothérapie, plantes",
+      seoDescription: "Consultation informative internationale à distance sur la thérapie par ventouses / hijama (Cupping Therapy), l'hirudothérapie (Hirudotherapy) et les mélanges de plantes, avec traduction vocale en direct et visio HD ou chat.",
+      consultantTitle: "Consultant en information de santé traditionnelle complémentaire",
+      consultantBio: "Je propose une consultation informative internationale à distance sur la thérapie par ventouses / hijama, l'hirudothérapie et les mélanges de plantes. Les séances peuvent être écrites ou en visio HD, avec traduction vocale en direct pour une communication claire.",
     },
   };
 
+  const DEFAULT_PROFILE_TITLE = dict.tr.consultantTitle;
+  const DEFAULT_PROFILE_BIO = dict.tr.consultantBio;
+  const SITE_ORIGIN = "https://sifa-danisman.onrender.com";
+
+  function pathLang() {
+    const match = String(location.pathname || "").match(/^\/(tr|en|de|ar|ru|fr)\/?$/i);
+    return match ? match[1].toLowerCase() : null;
+  }
+
+  function isLandingPath() {
+    return /^\/(?:tr|en|de|ar|ru|fr)?\/?$/.test(location.pathname) || location.pathname === "/index.html";
+  }
+
+  function browserLang() {
+    const nav = String(navigator.language || navigator.userLanguage || "")
+      .slice(0, 2)
+      .toLowerCase();
+    return dict[nav] ? nav : "en";
+  }
+
   function detect() {
+    const fromPath = pathLang();
+    if (fromPath) return fromPath;
     const saved = localStorage.getItem("sd_lang");
     if (saved && dict[saved]) return saved;
-    const nav = String(navigator.language || "tr").slice(0, 2).toLowerCase();
-    return dict[nav] ? nav : "tr";
+    const initial = String(global.__INITIAL_LANG__ || "").toLowerCase();
+    if (dict[initial]) return initial;
+    return browserLang();
   }
 
   let current = detect();
 
   function t(key) {
-    return (dict[current] && dict[current][key]) || dict.tr[key] || key;
+    return (dict[current] && dict[current][key]) || dict.en[key] || dict.tr[key] || key;
   }
 
-  function apply(lang) {
-    current = dict[lang] ? lang : "tr";
+  function localizedProfileValue(stored, field) {
+    const value = String(stored || "").trim();
+    const defaults = LANGS.map((lang) => dict[lang.id][field]).filter(Boolean);
+    if (!value || value === dict.tr[field] || defaults.includes(value)) {
+      return t(field);
+    }
+    return value;
+  }
+
+  function shareUrl(lang) {
+    return `${SITE_ORIGIN}/${lang || current}`;
+  }
+
+  function syncUrl(lang) {
+    if (!isLandingPath()) return;
+    const next = `/${lang}${location.search}${location.hash}`;
+    const currentUrl = `${location.pathname}${location.search}${location.hash}`;
+    if (currentUrl !== next) history.replaceState(null, "", next);
+  }
+
+  function apply(lang, options = {}) {
+    current = dict[lang] ? lang : "en";
     localStorage.setItem("sd_lang", current);
     document.documentElement.lang = current;
     document.documentElement.dir = current === "ar" ? "rtl" : "ltr";
@@ -862,6 +959,10 @@
     });
     const switcher = document.getElementById("lang-switch");
     if (switcher) switcher.value = current;
+    if (t("seoTitle")) document.title = t("seoTitle");
+    const brand = document.querySelector(".brand");
+    if (brand && isLandingPath()) brand.setAttribute("href", `/${current}`);
+    if (options.updateUrl) syncUrl(current);
     document.dispatchEvent(new CustomEvent("sd:lang", { detail: current }));
   }
 
@@ -869,5 +970,19 @@
     return (LANGS.find((item) => item.id === (lang || current)) || LANGS[0]).speech;
   }
 
-  global.SDI18n = { LANGS, dict, t, apply, detect, speechLang, get lang() { return current; } };
+  global.SDI18n = {
+    LANGS,
+    dict,
+    t,
+    apply,
+    detect,
+    speechLang,
+    localizedProfileValue,
+    shareUrl,
+    DEFAULT_PROFILE_TITLE,
+    DEFAULT_PROFILE_BIO,
+    get lang() {
+      return current;
+    },
+  };
 })(window);

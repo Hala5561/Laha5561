@@ -67,6 +67,20 @@ h1, h2, h3 { color: var(--emerald); line-height: 1.15; margin: 0 0 12px; }
 h1 { font-size: clamp(2rem, 5vw, 3.6rem); }
 .lead, p { font-family: "Segoe UI", "Helvetica Neue", sans-serif; color: var(--muted); line-height: 1.6; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.share-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-top: 16px;
+}
+.share-label {
+  color: var(--muted);
+  font-family: "Segoe UI", sans-serif;
+  font-size: 0.86rem;
+}
+.share-btn {
+  padding: 7px 12px;
+  font-size: 0.86rem;
+  font-family: "Segoe UI", sans-serif;
+}
 .hero-card, .card, .panel, .modal-card {
   background: rgba(255, 253, 248, 0.92);
   border: 1px solid var(--line);

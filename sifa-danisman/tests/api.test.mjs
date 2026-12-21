@@ -87,6 +87,63 @@ test("ŞifaDanışman API, payments, translation, and websocket chat", async (t)
   assert.equal(health.storage, "local-json");
   assert.equal(health.persistent, false);
 
+  async function html(pathname, headers = {}) {
+    const response = await fetch(`${base}${pathname}`, { headers });
+    const body = await response.text();
+    return { response, body };
+  }
+
+  for (const lang of ["en", "de", "ar", "ru", "fr", "tr"]) {
+    const page = await html(`/${lang}`);
+    assert.equal(page.response.status, 200);
+    assert.match(page.body, new RegExp(`<html lang="${lang}" dir="${lang === "ar" ? "rtl" : "ltr"}">`));
+    assert.match(page.body, new RegExp(`window\\.__INITIAL_LANG__ = "${lang}"`));
+    assert.match(page.body, /<meta property="og:type" content="website"\s*\/?>/);
+    assert.match(page.body, new RegExp(`<meta property="og:url" content="https://sifa-danisman.onrender.com/${lang}"\\s*/?>`));
+    assert.match(page.body, /<meta name="twitter:card" content="summary"\s*\/?>/);
+    assert.match(page.body, new RegExp(`<link rel="canonical" href="https://sifa-danisman.onrender.com/${lang}"\\s*/?>`));
+    assert.match(page.body, /<meta property="og:title" /);
+    assert.match(page.body, /<meta property="og:description" /);
+    assert.match(page.body, /<meta property="og:locale" /);
+    assert.match(page.body, /<meta name="twitter:title" /);
+    assert.match(page.body, /<meta name="twitter:description" /);
+    assert.match(page.body, /<meta name="description" /);
+    assert.match(page.body, /<title>/);
+    assert.match(page.body, /hreflang="x-default"/);
+    const slash = await html(`/${lang}/`);
+    assert.equal(slash.response.status, 200);
+    assert.match(slash.body, new RegExp(`window\\.__INITIAL_LANG__ = "${lang}"`));
+  }
+
+  const englishRoot = await html("/", { "Accept-Language": "en-US,en;q=0.9" });
+  assert.match(englishRoot.body, /<html lang="en" dir="ltr">/);
+  assert.match(englishRoot.body, /Cupping Therapy \(Hijama\)/);
+  const spanishRoot = await html("/", { "Accept-Language": "es-ES,es;q=0.9" });
+  assert.match(spanishRoot.body, /<html lang="en" dir="ltr">/);
+  const turkishRoot = await html("/", { "Accept-Language": "tr-TR,tr;q=0.9" });
+  assert.match(turkishRoot.body, /<html lang="tr" dir="ltr">/);
+
+  const robots = await fetch(`${base}/robots.txt`);
+  const robotsText = await robots.text();
+  assert.equal(robots.status, 200);
+  assert.match(robotsText, /Allow: \//);
+  assert.match(robotsText, /Sitemap: https:\/\/sifa-danisman.onrender.com\/sitemap.xml/);
+
+  const sitemap = await fetch(`${base}/sitemap.xml`);
+  const sitemapXml = await sitemap.text();
+  assert.equal(sitemap.status, 200);
+  for (const pathName of ["/", "/en", "/de", "/ar", "/ru", "/fr", "/tr"]) {
+    const loc = pathName === "/" ? "https://sifa-danisman.onrender.com/" : `https://sifa-danisman.onrender.com${pathName}`;
+    assert.match(sitemapXml, new RegExp(`<loc>${loc}</loc>`));
+  }
+  assert.match(sitemapXml, /hreflang="en"/);
+  assert.match(sitemapXml, /xhtml:link/);
+
+  const bootstrap = await json(base, "/api/bootstrap");
+  assert.equal(bootstrap.response.status, 200);
+  assert.equal(typeof bootstrap.data.profile.title, "string");
+  assert.ok(Array.isArray(bootstrap.data.services));
+
   const setup = await json(base, "/api/setup", {
     method: "POST",
     body: { name: "Aylin Şifa", email: "uzman@sifa.test", password: "guvenli1", language: "tr" },
