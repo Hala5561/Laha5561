@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#7c5cff">
-  <meta name="description" content="AnimeStüdyo — ömür boyu ücretsiz Video ve Fotoğraf → 3D Sinema HD dönüştürücü. Varsayılan yol donmayan sunucu HD MP4 dönüşümüdür.">
-  <title>AnimeStüdyo</title>
+  <meta name="description" content="AnimeStüdyo — 3D Sinema HD dönüştürücü ve VivaVideo tarzı Video ve Ses Stüdyosu. Ses çıkarma, altyazı, kırpma ve birleştirme.">
+  <title>AnimeStüdyo · Video ve Ses Stüdyosu</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
@@ -18,7 +18,7 @@
       <img src="/favicon.svg" alt="" width="40" height="40">
       <div>
         <strong>AnimeStüdyo</strong>
-        <span>Video → 3D Sinema HD</span>
+        <span>Video ve Ses Stüdyosu</span>
       </div>
     </div>
     <div class="top-actions">
@@ -27,6 +27,13 @@
       <button type="button" id="theme-toggle" class="icon-btn" aria-label="Temayı değiştir">◐</button>
     </div>
   </header>
+
+  <nav class="studio-tabs" aria-label="Stüdyo sekmeleri">
+    <button type="button" data-view="donustur" class="active">3D / Anime Dönüştür</button>
+    <button type="button" data-view="ses">Ses Stüdyosu</button>
+    <button type="button" data-view="altyazi">Alt Yazı Stüdyosu</button>
+    <button type="button" data-view="duzenleyici">VivaVideo Düzenleyici</button>
+  </nav>
 
   <nav class="nav" aria-label="Bölümler">
     <button type="button" data-view="donustur" class="active">Dönüştür</button>
@@ -38,8 +45,8 @@
 
   <main id="icerik">
     <p class="hero-note">
-      Ömür boyu ücretsiz. Canlı önizleme cihazınızda hafif WebGL hattıyla çalışır.
-      Tam video için varsayılan yol donmayan <strong>Hızlı Sunucu HD MP4</strong> dönüşümüdür.
+      Ömür boyu ücretsiz. 3D Sinema HD dönüştürücü duruyor; yanına ses çıkarma, başka videodan ses ekleme,
+      altyazı ve VivaVideo tarzı düzenleme eklendi. Yüklediğiniz video sekmeler arasında paylaşılır.
     </p>
 
     <section id="view-donustur" class="view active">
@@ -157,6 +164,279 @@
       </div>
     </section>
 
+    <section id="view-ses" class="view">
+      <h1>Ses Stüdyosu</h1>
+      <p class="lead">Videodan ses çıkarın, başka bir videonun veya müzik dosyasının sesini ekleyin, değiştirin ya da miksleyin.</p>
+      <div class="studio-card">
+        <p id="ses-shared" class="muted">Henüz video yok. 3D dönüştürücüden veya buradan yükleyin.</p>
+        <div class="row wrap">
+          <button type="button" id="ses-pick" class="btn">Ana video seç</button>
+          <input id="ses-file" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" hidden>
+        </div>
+        <video id="ses-preview" class="studio-video" controls playsinline hidden></video>
+      </div>
+
+      <div class="studio-grid">
+        <article class="studio-card">
+          <h2>Videodan Ses Çıkar</h2>
+          <label>Biçim
+            <select id="extract-format">
+              <option value="mp3" selected>MP3 (192 kbps)</option>
+              <option value="m4a">M4A (AAC)</option>
+              <option value="wav">WAV</option>
+            </select>
+          </label>
+          <button type="button" id="extract-btn" class="btn accent">Sesi Çıkar</button>
+          <div id="extract-progress" class="progress-wrap" hidden>
+            <div class="progress"><span id="extract-bar"></span></div>
+            <p id="extract-label">%0</p>
+          </div>
+          <audio id="extract-player" controls hidden></audio>
+          <div class="row wrap">
+            <a id="extract-download" class="btn" hidden download>Sesi İndir</a>
+            <button type="button" id="extract-share" class="btn ghost" hidden>Paylaş</button>
+          </div>
+          <p id="extract-status" class="muted" role="status"></p>
+        </article>
+
+        <article class="studio-card">
+          <h2>Başka Videonun Sesini Ekle</h2>
+          <p class="muted">İkinci bir video yüklerseniz sesi otomatik çıkarılır. MP3, WAV, M4A veya OGG de seçebilirsiniz.</p>
+          <label>Kaynak video veya ses
+            <input id="replace-source" type="file" accept="video/*,audio/*,.mp4,.webm,.mov,.mp3,.wav,.m4a,.ogg">
+          </label>
+          <fieldset class="mode-toggle">
+            <legend>Ses kipi</legend>
+            <label><input type="radio" name="replace-mode" value="replace" checked> Orijinal Sesi Değiştir</label>
+            <label><input type="radio" name="replace-mode" value="mix"> Üzerine Miksle</label>
+          </fieldset>
+          <label>Orijinal ses <span id="orig-vol-val">100%</span>
+            <input id="orig-vol" type="range" min="0" max="200" value="100">
+          </label>
+          <label>Eklenen ses <span id="added-vol-val">100%</span>
+            <input id="added-vol" type="range" min="0" max="200" value="100">
+          </label>
+          <label class="check"><input id="replace-loop" type="checkbox" checked> Kısa sesi döngüye al, video süresine kırp</label>
+          <button type="button" id="replace-btn" class="btn accent">Sesi Uygula</button>
+          <div id="replace-progress" class="progress-wrap" hidden>
+            <div class="progress"><span id="replace-bar"></span></div>
+            <p id="replace-label">%0</p>
+          </div>
+          <video id="replace-result" class="studio-video" controls playsinline hidden></video>
+          <a id="replace-download" class="btn" hidden download>Videoyu İndir</a>
+          <p id="replace-status" class="muted" role="status"></p>
+        </article>
+      </div>
+    </section>
+
+    <section id="view-altyazi" class="view">
+      <h1>Alt Yazı Stüdyosu</h1>
+      <p class="lead">Sesi yazıya dökün, zamanlayın, videonun üstünde canlı görün, paylaşın veya HD videoya kalıcı gömün.</p>
+      <div class="studio-card">
+        <p id="sub-shared" class="muted">Henüz video yok. 3D dönüştürücüden veya buradan yükleyin.</p>
+        <div class="row wrap">
+          <button type="button" id="sub-pick" class="btn">Video seç</button>
+          <input id="sub-file" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" hidden>
+        </div>
+        <div class="caption-stage">
+          <video id="sub-video" class="studio-video" controls playsinline></video>
+          <div id="sub-overlay" class="sub-overlay pos-bottom color-white" hidden></div>
+        </div>
+      </div>
+
+      <div class="studio-grid">
+        <article class="studio-card">
+          <h2>Sesten Otomatik Alt Yazı</h2>
+          <label>Dil
+            <select id="speech-lang">
+              <option value="tr-TR" selected>Türkçe (tr-TR)</option>
+              <option value="en-US">English (en-US)</option>
+              <option value="de-DE">Deutsch (de-DE)</option>
+            </select>
+          </label>
+          <div class="row wrap">
+            <button type="button" id="speech-video-btn" class="btn accent">Videoyu oynat ve yaz</button>
+            <button type="button" id="speech-mic-btn" class="btn">Mikrofona konuş</button>
+            <button type="button" id="speech-stop-btn" class="btn ghost" hidden>Durdur</button>
+          </div>
+          <p id="speech-status" class="muted" role="status">Tarayıcı konuşma tanımayı destekliyorsa satırlar zaman damgasıyla eklenir.</p>
+        </article>
+
+        <article class="studio-card">
+          <h2>Görünüm</h2>
+          <label>Konum
+            <select id="sub-position">
+              <option value="bottom" selected>Alt</option>
+              <option value="middle">Orta</option>
+              <option value="top">Üst</option>
+            </select>
+          </label>
+          <label>Yazı boyutu <span id="sub-size-val">28</span>
+            <input id="sub-size" type="range" min="16" max="48" value="28">
+          </label>
+          <label>Renk
+            <select id="sub-color">
+              <option value="white" selected>Beyaz</option>
+              <option value="yellow">Sarı</option>
+              <option value="boxed">Siyah kutulu sinema stili</option>
+            </select>
+          </label>
+        </article>
+      </div>
+
+      <article class="studio-card">
+        <h2>Zamanlı Alt Yazı Editörü</h2>
+        <div class="row wrap">
+          <button type="button" id="cue-add" class="btn">Satır ekle</button>
+          <button type="button" id="srt-import-btn" class="btn ghost">SRT içe aktar</button>
+          <input id="srt-file" type="file" accept=".srt,text/plain" hidden>
+        </div>
+        <label>SRT metnini yapıştır
+          <textarea id="srt-paste" rows="5" placeholder="1&#10;00:00:00,000 --> 00:00:03,500&#10;Merhaba"></textarea>
+        </label>
+        <button type="button" id="srt-parse-btn" class="btn">Yapıştırılan SRT’yi yükle</button>
+        <div id="cue-list" class="cue-list"></div>
+      </article>
+
+      <article class="studio-card">
+        <h2>Paylaş ve Dışa Aktar</h2>
+        <div class="row wrap">
+          <button type="button" id="sub-share" class="btn accent">Alt Yazıyı Paylaş</button>
+          <button type="button" id="sub-whatsapp" class="btn">WhatsApp’ta Paylaş</button>
+          <button type="button" id="sub-copy" class="btn ghost">Metni Kopyala</button>
+          <button type="button" id="sub-srt" class="btn">.SRT İndir</button>
+        </div>
+        <button type="button" id="sub-burn" class="btn accent">Alt Yazıyı Videoya Kalıcı Göm</button>
+        <div id="sub-progress" class="progress-wrap" hidden>
+          <div class="progress"><span id="sub-bar"></span></div>
+          <p id="sub-label">%0</p>
+        </div>
+        <video id="sub-result" class="studio-video" controls playsinline hidden></video>
+        <a id="sub-download" class="btn" hidden download>Altyazılı videoyu indir</a>
+        <p id="sub-status" class="muted" role="status"></p>
+      </article>
+    </section>
+
+    <section id="view-duzenleyici" class="view">
+      <h1>VivaVideo Düzenleyici</h1>
+      <p class="lead">Kırpın, hızlandırın, en-boy oranını değiştirin, sesi ayarlayın, başlık ekleyin ve klipleri birleştirin.</p>
+      <div class="studio-card">
+        <p id="edit-shared" class="muted">Henüz video yok. 3D dönüştürücüden veya buradan yükleyin.</p>
+        <div class="row wrap">
+          <button type="button" id="edit-pick" class="btn">Video seç</button>
+          <input id="edit-file" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" hidden>
+        </div>
+        <video id="edit-preview" class="studio-video" controls playsinline hidden></video>
+        <p id="edit-duration" class="muted">Süre: --</p>
+      </div>
+
+      <div class="studio-grid">
+        <article class="studio-card">
+          <h2>Kırp, Hız, Oran, Ses</h2>
+          <label>Başlangıç sn
+            <input id="edit-start" type="number" min="0" step="0.1" value="0">
+          </label>
+          <label>Bitiş sn
+            <input id="edit-end" type="number" min="0.1" step="0.1" value="0">
+          </label>
+          <label>Hız
+            <select id="edit-speed">
+              <option value="0.5">0.5x Ağır Çekim</option>
+              <option value="0.75">0.75x</option>
+              <option value="1" selected>1x</option>
+              <option value="1.25">1.25x</option>
+              <option value="1.5">1.5x</option>
+              <option value="2">2x Hızlı Çekim</option>
+            </select>
+          </label>
+          <label>Ekran oranı
+            <select id="edit-aspect">
+              <option value="original" selected>Orijinal</option>
+              <option value="9:16">9:16 (Reels / TikTok)</option>
+              <option value="16:9">16:9 (YouTube)</option>
+              <option value="1:1">1:1 (Instagram)</option>
+            </select>
+          </label>
+          <label>Kalite
+            <select id="edit-quality">
+              <option value="720p" selected>HD 720p</option>
+              <option value="1080p">Full HD 1080p</option>
+            </select>
+          </label>
+          <label class="check"><input id="edit-mute" type="checkbox"> Sesi kapat</label>
+          <label>Ses seviyesi <span id="edit-vol-val">100%</span>
+            <input id="edit-vol" type="range" min="0" max="200" value="100">
+          </label>
+        </article>
+
+        <article class="studio-card">
+          <h2>Başlık ve Stil</h2>
+          <label>Başlık / filigran metni
+            <input id="edit-title" type="text" maxlength="80" placeholder="Örn. Yaz tatili">
+          </label>
+          <label>Başlık konumu
+            <select id="edit-title-pos">
+              <option value="top" selected>Üst</option>
+              <option value="middle">Orta</option>
+              <option value="bottom">Alt</option>
+            </select>
+          </label>
+          <label>Başlık rengi
+            <select id="edit-title-color">
+              <option value="white" selected>Beyaz</option>
+              <option value="yellow">Sarı</option>
+              <option value="boxed">Siyah kutulu</option>
+            </select>
+          </label>
+          <label>Opsiyonel stil filtresi
+            <select id="edit-style">
+              <option value="none" selected>Yok (Orijinal Görüntü)</option>
+              <option value="3d-sinema">3D Sinema HD</option>
+              <option value="cizgi-sinema">Çizgi Sinema HD</option>
+            </select>
+          </label>
+          <p class="muted">Altyazı stüdyosundaki satırlar da bu dışa aktarıma eklenir.</p>
+          <button type="button" id="edit-export" class="btn accent">Videoyu Dışa Aktar</button>
+          <div id="edit-progress" class="progress-wrap" hidden>
+            <div class="progress"><span id="edit-bar"></span></div>
+            <p id="edit-label">%0</p>
+          </div>
+          <video id="edit-result" class="studio-video" controls playsinline hidden></video>
+          <a id="edit-download" class="btn" hidden download>Düzenlenen videoyu indir</a>
+          <p id="edit-status" class="muted" role="status"></p>
+        </article>
+      </div>
+
+      <article class="studio-card">
+        <h2>Video Birleştirme</h2>
+        <p class="muted">2–5 video yükleyin, sırayı değiştirin, oranı seçin ve tek HD MP4 yapın.</p>
+        <input id="merge-files" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" multiple>
+        <div id="merge-list" class="cue-list"></div>
+        <label>Birleşik oran
+          <select id="merge-aspect">
+            <option value="16:9" selected>16:9 (YouTube)</option>
+            <option value="9:16">9:16 (Reels / TikTok)</option>
+            <option value="1:1">1:1 (Instagram)</option>
+            <option value="original">Orijinal</option>
+          </select>
+        </label>
+        <label>Kalite
+          <select id="merge-quality">
+            <option value="720p" selected>HD 720p</option>
+            <option value="1080p">Full HD 1080p</option>
+          </select>
+        </label>
+        <button type="button" id="merge-btn" class="btn accent">Videoları Birleştir</button>
+        <div id="merge-progress" class="progress-wrap" hidden>
+          <div class="progress"><span id="merge-bar"></span></div>
+          <p id="merge-label">%0</p>
+        </div>
+        <video id="merge-result" class="studio-video" controls playsinline hidden></video>
+        <a id="merge-download" class="btn" hidden download>Birleşik videoyu indir</a>
+        <p id="merge-status" class="muted" role="status"></p>
+      </article>
+    </section>
+
     <section id="view-ayarlar" class="view">
       <h1>Özel stil ön ayarları</h1>
       <p class="lead">Kaydırıcılarınızı adlandırıp kalıcı olarak saklayın. Kayıtlar sunucuda tutulur.</p>
@@ -202,6 +482,15 @@
           </ul>
         </article>
         <article>
+          <h2>Video ve Ses Stüdyosu</h2>
+          <ul>
+            <li><strong>Ses Stüdyosu</strong> ile videodan MP3, M4A veya WAV çıkarın; başka videonun sesini değiştirin veya miksleyin.</li>
+            <li><strong>Alt Yazı Stüdyosu</strong> konuşmayı zamanlı satırlara döker, SRT içe aktarır, paylaşır ve Türkçe karakterleri videoya gömer.</li>
+            <li><strong>VivaVideo Düzenleyici</strong> kırpma, hız, 9:16 / 16:9 / 1:1 oran, ses, başlık ve 2–5 klip birleştirme sunar.</li>
+            <li>Yüklediğiniz video 3D dönüştürücü ile stüdyo sekmeleri arasında ortak kullanılır.</li>
+          </ul>
+        </article>
+        <article>
           <h2>Gizlilik</h2>
           <ul>
             <li>Sunucu HD MP4 modunda video dönüştürme için yüklenir; iş dosyaları 30 dakika sonra silinir.</li>
@@ -226,5 +515,6 @@
   </footer>
   <script src="/anime-engine.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/studio.js" defer></script>
 </body>
 </html>

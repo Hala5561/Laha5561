@@ -273,6 +273,7 @@ function hasFilter(name) {
 
 function ffmpegInfo() {
   const bin = resolveFfmpeg();
+  const fontPath = path.join(__dirname, "..", "fonts", "DejaVuSans.ttf");
   return {
     available: Boolean(bin),
     path: bin,
@@ -288,7 +289,17 @@ function ffmpegInfo() {
       eq: hasFilter("eq"),
       scale: hasFilter("scale"),
       lutrgb: hasFilter("lutrgb"),
+      subtitles: hasFilter("subtitles"),
+      drawtext: hasFilter("drawtext"),
+      overlay: hasFilter("overlay"),
+      concat: hasFilter("concat"),
+      amix: hasFilter("amix"),
+      atempo: hasFilter("atempo"),
+      volume: hasFilter("volume"),
+      pad: hasFilter("pad"),
+      gblur: hasFilter("gblur"),
     },
+    font: fs.existsSync(fontPath),
   };
 }
 
@@ -410,6 +421,10 @@ function publicJob(job) {
     durationSec: job.durationSec,
     error: job.error,
     queuePosition: job.status === "queued" ? queue.indexOf(job.id) + 1 : 0,
+    kind: job.kind || "convert",
+    mime: job.outputMime || "video/mp4",
+    width: job.width,
+    height: job.height,
   };
 }
 
@@ -511,9 +526,60 @@ async function makeThumbnail(job) {
   }
 }
 
+function createQueuedJob(fields) {
+  startCleanup();
+  const bin = resolveFfmpeg();
+  if (!bin) {
+    const error = new Error("Sunucu dönüştürücüsü şu anda kullanılamıyor.");
+    error.status = 503;
+    throw error;
+  }
+  const id = crypto.randomUUID();
+  const dir = path.join(JOB_ROOT, id);
+  fs.mkdirSync(dir, { recursive: true });
+  const job = {
+    id,
+    dir,
+    kind: fields.kind || "convert",
+    inputPath: fields.inputPath || null,
+    extraPaths: fields.extraPaths || [],
+    outputPath: fields.outputPath || path.join(dir, "output.mp4"),
+    outputFilename: fields.outputFilename || "animestudyo.mp4",
+    outputMime: fields.outputMime || "video/mp4",
+    originalName: fields.originalName || "video.mp4",
+    style: fields.style || "3d-sinema",
+    quality: fields.quality || "720p",
+    settings: fields.settings || {},
+    options: fields.options || {},
+    status: "queued",
+    progress: 0,
+    sizeBytes: null,
+    durationSec: fields.durationSec || null,
+    width: fields.width || null,
+    height: fields.height || null,
+    error: null,
+    thumbnail: null,
+    createdAt: Date.now(),
+    onComplete: null,
+  };
+  jobs.set(id, job);
+  return job;
+}
+
+function enqueueJob(job) {
+  if (!job || !job.id) return job;
+  if (!queue.includes(job.id) && activeJobId !== job.id) queue.push(job.id);
+  return job;
+}
+
 async function runJob(job) {
   job.status = "processing";
   job.progress = Math.max(job.progress, 1);
+  if (job.kind && job.kind !== "convert") {
+    const studio = require("./studio");
+    await studio.runStudioJob(job);
+    return;
+  }
   const filter = buildFiltergraph(job.style, job.quality, job.settings);
   const args = [
     "-y",
@@ -596,13 +662,17 @@ function createJob({ file, style, quality, settings }) {
   const job = {
     id,
     dir,
+    kind: "convert",
     inputPath,
+    extraPaths: [],
     outputPath: path.join(dir, "output.mp4"),
     outputFilename: outputName(file.originalname || "video.mp4", normalizeStyle(style)),
+    outputMime: "video/mp4",
     originalName: file.originalname || "video.mp4",
     style: normalizeStyle(style),
     quality: normalizeQuality(quality),
     settings: settings || {},
+    options: {},
     status: "queued",
     progress: 0,
     sizeBytes: null,
@@ -627,7 +697,7 @@ function sendVideo(req, res, job, inline) {
   }
   const stat = fs.statSync(filePath);
   const size = stat.size;
-  res.setHeader("Content-Type", "video/mp4");
+  res.setHeader("Content-Type", job.outputMime || "video/mp4");
   res.setHeader("Accept-Ranges", "bytes");
   res.setHeader(
     "Content-Disposition",
@@ -665,9 +735,12 @@ function sendVideo(req, res, job, inline) {
 module.exports = {
   JOB_ROOT,
   MAX_UPLOAD_BYTES,
+  MAX_DURATION_SEC,
   ffmpegInfo,
   startCleanup,
   createJob,
+  createQueuedJob,
+  enqueueJob,
   getJob,
   publicJob,
   pumpQueue,
@@ -676,4 +749,11 @@ module.exports = {
   normalizeQuality,
   buildFiltergraph,
   resolveFfmpeg,
+  probeMedia,
+  runFfmpeg,
+  hasFilter,
+  clampNumber,
+  safeBaseName,
+  parseHms,
+  makeThumbnail,
 };

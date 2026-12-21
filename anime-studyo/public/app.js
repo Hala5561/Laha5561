@@ -83,16 +83,26 @@ function initTheme() {
 
 function showView(name) {
   views.forEach((view) => view.classList.toggle("active", view.id === `view-${name}`));
-  document.querySelectorAll(".nav [data-view]").forEach((btn) => {
+  document.querySelectorAll("[data-view]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === name);
   });
   if (name === "ayarlar") refreshPresets();
   if (name === "gecmis") refreshHistory();
+  window.dispatchEvent(new CustomEvent("anime-view", { detail: { name } }));
 }
 
 document.querySelectorAll("[data-view]").forEach((btn) => {
   btn.addEventListener("click", () => showView(btn.dataset.view));
 });
+
+window.AnimeStudioBridge = {
+  getFile: () => currentFile,
+  getMeta: () => lastMeta,
+  showView,
+  setSharedFile(file) {
+    if (file) handleFile(file);
+  },
+};
 
 themeToggle.addEventListener("click", () => {
   setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
@@ -422,6 +432,7 @@ function loadVideo(file) {
     });
     statusLine.textContent = "Video yüklendi. Önizleme yalnızca oynatma sırasında GPU kullanır.";
     startLoop();
+    window.dispatchEvent(new CustomEvent("anime-file", { detail: { file, meta: lastMeta } }));
   };
   sourceVideo.onerror = () => {
     statusLine.textContent = "Video açılamadı. MP4, WebM veya MOV deneyin.";
