@@ -28,6 +28,10 @@ async function runViewport(browser, viewport) {
   await page.waitForSelector("h1");
   const heading = await page.$eval("h1", (el) => el.textContent);
   if (!/anime|sinema/i.test(heading)) fail(`${viewport.name}: unexpected heading ${heading}`);
+  const studioTabs = await page.$$eval(".studio-tabs [data-view]", (buttons) => buttons.map((btn) => btn.textContent.trim()));
+  for (const label of ["3D / Anime Dönüştür", "Ses Stüdyosu", "Alt Yazı Stüdyosu", "VivaVideo Düzenleyici"]) {
+    if (!studioTabs.includes(label)) fail(`${viewport.name}: missing studio tab ${label}`);
+  }
   const cancelVisible = await page.$eval("#cancel-btn", (el) => getComputedStyle(el).display !== "none");
   if (cancelVisible) fail(`${viewport.name}: cancel button should start hidden`);
   const hudVisible = await page.$eval("#export-hud", (el) => getComputedStyle(el).display !== "none");
@@ -69,6 +73,30 @@ async function runViewport(browser, viewport) {
   const resolution = await page.$eval("#resolution", (el) => el.value);
   if (resolution !== "hd") fail(`${viewport.name}: default resolution is ${resolution}`);
 
+  await page.click('.studio-tabs [data-view="ses"]');
+  await page.waitForSelector("#view-ses.active");
+  const sesHeading = await page.$eval("#view-ses h1", (el) => el.textContent);
+  if (!/Ses Stüdyosu/.test(sesHeading)) fail(`${viewport.name}: ses heading missing`);
+  const extractLabel = await page.$eval("#extract-btn", (el) => el.textContent);
+  if (!/Sesi Çıkar/.test(extractLabel)) fail(`${viewport.name}: extract button missing`);
+
+  await page.click('.studio-tabs [data-view="altyazi"]');
+  await page.waitForSelector("#view-altyazi.active");
+  const subHeading = await page.$eval("#view-altyazi h1", (el) => el.textContent);
+  if (!/Alt Yazı Stüdyosu/.test(subHeading)) fail(`${viewport.name}: subtitle heading missing`);
+  const speechNote = await page.$eval("#speech-status", (el) => el.textContent);
+  if (!speechNote) fail(`${viewport.name}: speech status empty`);
+
+  await page.click('.studio-tabs [data-view="duzenleyici"]');
+  await page.waitForSelector("#view-duzenleyici.active");
+  const editHeading = await page.$eval("#view-duzenleyici h1", (el) => el.textContent);
+  if (!/VivaVideo/.test(editHeading)) fail(`${viewport.name}: editor heading missing`);
+  const mergeLabel = await page.$eval("#merge-btn", (el) => el.textContent);
+  if (!/Birleştir/.test(mergeLabel)) fail(`${viewport.name}: merge button missing`);
+
+  await page.click('.studio-tabs [data-view="donustur"]');
+  await page.waitForSelector("#view-donustur.active");
+
   await page.click('[data-view="ayarlar"]');
   await page.waitForSelector("#view-ayarlar.active");
   await page.type("#preset-name", `Tarayici ${viewport.name}`);
@@ -103,8 +131,9 @@ async function runViewport(browser, viewport) {
     await input.uploadFile(sample);
     await page.waitForSelector("#preview-wrap:not([hidden])");
     await page.waitForFunction(() => {
+      const video = document.getElementById("source-video");
       const canvas = document.getElementById("anime-canvas");
-      return canvas && canvas.width > 10;
+      return video && video.src && video.videoWidth > 0 && canvas && canvas.width > 10;
     });
     const uiAlive = await page.evaluate(() => {
       const start = performance.now();
@@ -113,12 +142,19 @@ async function runViewport(browser, viewport) {
     });
     if (uiAlive > 250) fail(`upload froze the UI (${uiAlive}ms)`);
     await page.$eval("#source-video", (video) => video.pause());
+    await page.waitForFunction(() => document.getElementById("source-video")?.paused === true);
     await new Promise((resolve) => setTimeout(resolve, 1100));
     const idleFps = await page.$eval("#preview-fps", (el) => el.textContent);
     if (idleFps !== "0 FPS") fail(`${viewport.name}: paused preview kept rendering (${idleFps})`);
     await page.$eval("#source-video", (video) => video.play());
     const convertLabel = await page.$eval("#convert-btn", (el) => el.textContent);
     if (!/Dönüştür/.test(convertLabel)) fail("convert button label missing");
+    await page.click('.studio-tabs [data-view="ses"]');
+    await page.waitForSelector("#view-ses.active");
+    const shared = await page.$eval("#ses-shared", (el) => el.textContent);
+    if (!/Yüklü video/.test(shared)) fail(`${viewport.name}: studio did not share uploaded video (${shared})`);
+    await page.click('.studio-tabs [data-view="donustur"]');
+    await page.waitForSelector("#view-donustur.active");
     await page.click("#convert-btn");
     await page.waitForFunction(() => {
       const label = document.getElementById("progress-label")?.textContent || "";

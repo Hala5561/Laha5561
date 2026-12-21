@@ -1,9 +1,10 @@
-const CACHE = "anime-studyo-v4";
+const CACHE = "anime-studyo-v5";
 const ASSETS = [
   "/",
   "/index.html",
   "/styles.css",
   "/app.js",
+  "/studio.js",
   "/anime-engine.js",
   "/favicon.svg",
   "/manifest.webmanifest",

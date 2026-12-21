@@ -8,6 +8,7 @@ const multer = require("multer");
 const db = require("./db");
 const { zipFiles } = require("./zip");
 const convert = require("./convert");
+const studio = require("./studio");
 
 const ROOT = path.join(__dirname, "..");
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -51,6 +52,10 @@ fs.mkdirSync(convert.JOB_ROOT, { recursive: true });
 const upload = multer({
   dest: convert.JOB_ROOT,
   limits: { fileSize: convert.MAX_UPLOAD_BYTES, files: 1 },
+});
+const studioUpload = multer({
+  dest: convert.JOB_ROOT,
+  limits: { fileSize: convert.MAX_UPLOAD_BYTES, files: 5 },
 });
 
 const app = express();
@@ -165,6 +170,11 @@ app.get("/api/health", async (_req, res) => {
       storage: info.storage,
       persistent: info.persistent,
       converter: ffmpeg.available ? "ffmpeg" : "browser",
+      studio: {
+        subtitles: Boolean(ffmpeg.filters && ffmpeg.filters.subtitles),
+        drawtext: Boolean(ffmpeg.filters && ffmpeg.filters.drawtext),
+        font: Boolean(ffmpeg.font),
+      },
     });
   } catch (error) {
     sendError(res, error, "Sağlık denetimi başarısız.");
@@ -339,6 +349,115 @@ app.get("/api/convert-jobs/:id/download", (req, res) => {
     return res.status(409).json({ error: "Video henüz hazır değil." });
   }
   convert.sendVideo(req, res, job, String(req.query.inline || "") === "1");
+});
+
+function collectUploadFiles(req) {
+  const files = [];
+  if (req.file) files.push(req.file);
+  if (Array.isArray(req.files)) files.push(...req.files);
+  else if (req.files && typeof req.files === "object") {
+    Object.values(req.files).forEach((group) => {
+      if (Array.isArray(group)) files.push(...group);
+    });
+  }
+  return files;
+}
+
+function cleanupUploads(req) {
+  collectUploadFiles(req).forEach((file) => {
+    if (file && file.path) fs.promises.unlink(file.path).catch(() => {});
+  });
+}
+
+function uploadErrorMessage(uploadError) {
+  if (!uploadError) return null;
+  if (uploadError.code === "LIMIT_FILE_SIZE") return "Dosya 150 MB sınırını aşıyor.";
+  if (uploadError.code === "LIMIT_FILE_COUNT") return "Çok fazla dosya yüklendi.";
+  return "Dosya yüklenemedi. MP4, WebM, MOV, MP3, WAV, M4A veya OGG deneyin.";
+}
+
+function startStudioJob(res, factory) {
+  const job = factory();
+  convert.pumpQueue();
+  res.status(202).json({ jobId: job.id });
+}
+
+app.post("/api/studio/extract-audio", rateLimit(12, 60_000), (req, res) => {
+  studioUpload.single("video")(req, res, (uploadError) => {
+    try {
+      const message = uploadErrorMessage(uploadError);
+      if (message) throw httpError(400, message);
+      if (!req.file) throw httpError(400, "Ses çıkarılacak video dosyası gerekli.");
+      startStudioJob(res, () => studio.createExtractJob({ file: req.file, format: req.body && req.body.format }));
+    } catch (error) {
+      cleanupUploads(req);
+      sendError(res, error, "Ses çıkarma işi başlatılamadı.");
+    }
+  });
+});
+
+app.post("/api/studio/replace-audio", rateLimit(12, 60_000), (req, res) => {
+  studioUpload.fields([
+    { name: "video", maxCount: 1 },
+    { name: "source", maxCount: 1 },
+  ])(req, res, (uploadError) => {
+    try {
+      const message = uploadErrorMessage(uploadError);
+      if (message) throw httpError(400, message);
+      const video = req.files && req.files.video && req.files.video[0];
+      const source = req.files && req.files.source && req.files.source[0];
+      startStudioJob(res, () =>
+        studio.createReplaceJob({
+          video,
+          source,
+          options: req.body || {},
+        })
+      );
+    } catch (error) {
+      cleanupUploads(req);
+      sendError(res, error, "Ses değiştirme işi başlatılamadı.");
+    }
+  });
+});
+
+app.post("/api/studio/edit-video", rateLimit(12, 60_000), (req, res) => {
+  studioUpload.single("video")(req, res, (uploadError) => {
+    try {
+      const message = uploadErrorMessage(uploadError);
+      if (message) throw httpError(400, message);
+      if (!req.file) throw httpError(400, "Düzenlenecek video dosyası gerekli.");
+      let settings = {};
+      if (req.body && req.body.settings) {
+        try {
+          settings = typeof req.body.settings === "object" ? req.body.settings : JSON.parse(String(req.body.settings));
+        } catch {
+          settings = {};
+        }
+      }
+      startStudioJob(res, () =>
+        studio.createEditJob({
+          file: req.file,
+          options: { ...(req.body || {}), settings: sanitizeSettings(settings) },
+        })
+      );
+    } catch (error) {
+      cleanupUploads(req);
+      sendError(res, error, "Video düzenleme işi başlatılamadı.");
+    }
+  });
+});
+
+app.post("/api/studio/merge", rateLimit(12, 60_000), (req, res) => {
+  studioUpload.array("videos", 5)(req, res, (uploadError) => {
+    try {
+      const message = uploadErrorMessage(uploadError);
+      if (message) throw httpError(400, message);
+      startStudioJob(res, () => studio.createMergeJob({ files: req.files || [], options: req.body || {} }));
+    } catch (error) {
+      cleanupUploads(req);
+      sendError(res, error, "Video birleştirme işi başlatılamadı.");
+    }
+  });
 });
 
 app.get("/api/download-desktop-converter", (_req, res) => {
