@@ -1,7 +1,5 @@
-const CACHE = "sifa-danisman-v1";
+const CACHE = "sifa-danisman-v2";
 const SHELL = [
-  "/",
-  "/index.html",
   "/room.html",
   "/styles.css",
   "/i18n.js",
@@ -27,6 +25,16 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET") return;
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/ws")) return;
+  const isHtmlNav =
+    event.request.mode === "navigate" ||
+    url.pathname === "/" ||
+    /^\/(tr|en|de|ar|ru|fr)\/?$/.test(url.pathname) ||
+    url.pathname === "/robots.txt" ||
+    url.pathname === "/sitemap.xml";
+  if (isHtmlNav) {
+    event.respondWith(fetch(event.request).catch(() => caches.match("/room.html")));
+    return;
+  }
   event.respondWith(
     fetch(event.request)
       .then((response) => {
@@ -34,6 +42,6 @@ self.addEventListener("fetch", (event) => {
         caches.open(CACHE).then((cache) => cache.put(event.request, copy)).catch(() => {});
         return response;
       })
-      .catch(() => caches.match(event.request).then((cached) => cached || caches.match("/")))
+      .catch(() => caches.match(event.request).then((cached) => cached || caches.match("/room.html")))
   );
 });

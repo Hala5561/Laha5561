@@ -1,6 +1,7 @@
 "use strict";
 
 const crypto = require("crypto");
+const fs = require("fs");
 const http = require("http");
 const path = require("path");
 const express = require("express");
@@ -9,6 +10,7 @@ const { WebSocketServer } = require("ws");
 const db = require("./db");
 const auth = require("./auth");
 const { normalizeLang, translateText } = require("./translate");
+const seo = require("./seo");
 
 const ROOT = path.join(__dirname, "..");
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -187,6 +189,15 @@ function roomState(roomCode) {
     rooms.set(roomCode, { peers: new Map() });
   }
   return rooms.get(roomCode);
+}
+
+function sendLocalizedIndex(req, res) {
+  const lang = seo.resolveRequestLang(req);
+  const template = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Vary", "Accept-Language");
+  res.send(seo.renderIndexHtml(template, lang));
 }
 
 function sendWs(socket, payload) {
@@ -746,19 +757,32 @@ app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Bulunamadı." });
 });
 
-app.use(express.static(PUBLIC_DIR, { extensions: ["html"] }));
+app.get("/robots.txt", (_req, res) => {
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.send(seo.robotsTxt());
+});
+
+app.get("/sitemap.xml", (_req, res) => {
+  res.setHeader("Content-Type", "application/xml; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.send(seo.sitemapXml());
+});
+
+app.get(
+  ["/", "/index.html", "/tr", "/tr/", "/en", "/en/", "/de", "/de/", "/ar", "/ar/", "/ru", "/ru/", "/fr", "/fr/"],
+  sendLocalizedIndex
+);
 
 app.get("/oda/:roomCode", (_req, res) => {
   res.sendFile(path.join(PUBLIC_DIR, "room.html"));
 });
 
-app.get("/yonetim", (_req, res) => {
-  res.sendFile(path.join(PUBLIC_DIR, "index.html"));
-});
+app.get("/yonetim", sendLocalizedIndex);
 
-app.get(/.*/, (_req, res) => {
-  res.sendFile(path.join(PUBLIC_DIR, "index.html"));
-});
+app.use(express.static(PUBLIC_DIR, { extensions: ["html"], index: false }));
+
+app.get(/.*/, sendLocalizedIndex);
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: "/ws" });

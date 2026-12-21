@@ -1,11 +1,12 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="tr" dir="ltr">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#0d3b32" />
-  <meta name="description" content="ŞifaDanışman — uluslararası uzaktan kupa, sülük ve bitkisel bilgilendirme danışmanlığı" />
+  <!-- SEO_HEAD -->
   <title>ŞifaDanışman</title>
+  <meta name="description" content="ŞifaDanışman — uluslararası uzaktan kupa, sülük ve bitkisel bilgilendirme danışmanlığı" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
@@ -36,6 +37,14 @@
         <div class="hero-actions">
           <a class="primary" href="#randevu" data-i18n="heroCta">Randevu oluştur</a>
           <button class="gold" id="demo-btn" type="button" data-i18n="heroDemo">Canlı Tercümeli Test Odası</button>
+        </div>
+        <div class="share-row" id="share-row">
+          <span class="share-label" data-i18n="shareLabel">Paylaş</span>
+          <button class="ghost share-btn" id="share-native" type="button" data-i18n="share">Paylaş</button>
+          <a class="ghost share-btn" id="share-x" href="#" target="_blank" rel="noopener noreferrer">X</a>
+          <a class="ghost share-btn" id="share-whatsapp" href="#" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+          <a class="ghost share-btn" id="share-telegram" href="#" target="_blank" rel="noopener noreferrer">Telegram</a>
+          <button class="ghost share-btn" id="share-copy" type="button" data-i18n="copyLink">Bağlantıyı kopyala</button>
         </div>
       </div>
       <aside class="hero-card">

@@ -38,6 +38,11 @@ Tarayıcıda [http://127.0.0.1:3000](http://127.0.0.1:3000) adresini açın.
 
 Türkçe, English, Deutsch, العربية (RTL), Русский, Français.
 
+Paylaşılabilir dil adresleri: `/tr`, `/en`, `/de`, `/ar`, `/ru`, `/fr` (sonda `/` olabilir). `/` ziyaretçinin `Accept-Language` / tarayıcı diline göre açılır; desteklenmeyen yabancı diller İngilizceye düşer.
+
+- `GET /robots.txt`
+- `GET /sitemap.xml`
+
 ## Test
 
 ```bash

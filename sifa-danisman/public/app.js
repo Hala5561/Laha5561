@@ -58,11 +58,13 @@
 
   function renderProfile() {
     const profile = state.profile || {};
+    const title = window.SDI18n.localizedProfileValue(profile.title, "consultantTitle");
+    const bio = window.SDI18n.localizedProfileValue(profile.bio, "consultantBio");
     $("#hero-name").textContent = profile.name || "ŞifaDanışman";
     $("#bio-name").textContent = profile.name || "ŞifaDanışman";
-    $("#hero-title").textContent = profile.title || "";
-    $("#bio-title").textContent = profile.title || "";
-    $("#bio-text").textContent = profile.bio || "";
+    $("#hero-title").textContent = title || "";
+    $("#bio-title").textContent = title || "";
+    $("#bio-text").textContent = bio || "";
     const letter = (profile.name || "Ş").slice(0, 1);
     ["hero-avatar", "bio-avatar"].forEach((id) => {
       const el = document.getElementById(id);
@@ -106,6 +108,24 @@
 
   function copyText(value) {
     navigator.clipboard.writeText(value).catch(() => {});
+  }
+
+  function sharePayload() {
+    const url = window.SDI18n.shareUrl(window.SDI18n.lang);
+    const text = t("shareMessage");
+    return { url, text, title: t("seoTitle") };
+  }
+
+  function updateShareLinks() {
+    const { url, text } = sharePayload();
+    const encodedUrl = encodeURIComponent(url);
+    const encodedText = encodeURIComponent(`${text} ${url}`);
+    const x = $("#share-x");
+    const whatsapp = $("#share-whatsapp");
+    const telegram = $("#share-telegram");
+    if (x) x.href = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodedUrl}`;
+    if (whatsapp) whatsapp.href = `https://wa.me/?text=${encodedText}`;
+    if (telegram) telegram.href = `https://t.me/share/url?url=${encodedUrl}&text=${encodeURIComponent(text)}`;
   }
 
   function copyRow(label, value) {
@@ -239,15 +259,37 @@
   function bind() {
     fillLangSwitch();
     window.SDI18n.apply(window.SDI18n.lang);
+    updateShareLinks();
     $("#lang-switch").addEventListener("change", (event) => {
-      window.SDI18n.apply(event.target.value);
+      window.SDI18n.apply(event.target.value, { updateUrl: true });
       $("#book-lang").value = event.target.value;
+      renderProfile();
       renderServices();
       renderAuth();
+      updateShareLinks();
     });
     document.addEventListener("sd:lang", () => {
+      renderProfile();
       renderServices();
       renderAuth();
+      updateShareLinks();
+    });
+    $("#share-native").addEventListener("click", async () => {
+      const payload = sharePayload();
+      if (navigator.share) {
+        try {
+          await navigator.share(payload);
+          return;
+        } catch (error) {
+          if (error && error.name === "AbortError") return;
+        }
+      }
+      copyText(payload.url);
+      $("#share-copy").textContent = t("shareCopied");
+    });
+    $("#share-copy").addEventListener("click", () => {
+      copyText(sharePayload().url);
+      $("#share-copy").textContent = t("shareCopied");
     });
     $("#book-currency").addEventListener("change", renderServices);
     $("#book-lang").value = window.SDI18n.lang;
